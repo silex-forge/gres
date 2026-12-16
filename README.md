@@ -12,7 +12,7 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.4.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+**État : 0.4.1** — le lecteur de tables GPT et la somme qu'il utilise, la
 lecture sûre de données hostiles sur laquelle il repose, les outils
 d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
 et la porte de qualité et les mutants communs à tous les dépôts de Silex

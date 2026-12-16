@@ -1,5 +1,12 @@
 # Journal des versions de Grès
 
+## 0.4.1 — 2026-12-16 · « Une intégration continue qui se lit »
+
+- `.github/workflows/ci.yml` : le nom de l'étape des mutants contenait
+  « : » suivi d'une espace sans guillemets, ce que YAML lit comme une
+  clé ; GitHub refusait tout le fichier et aucun travail ne partait. Le
+  nom est mis entre guillemets ; aucun code ni essai ne change.
+
 ## 0.4.0 — 2026-12-16 · « Une porte pour tous »
 
 - `outils/porte.py` : la porte de qualité commune aux dépôts Rust de
