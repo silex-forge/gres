@@ -1,0 +1,29 @@
+[package]
+name = "gres-banc"
+description = "Banc d'essai QEMU commun de Silex (outil de l'hôte, jamais embarqué) : OVMF, machine q35 KVM ou émulée, console série avec délai et motif, moniteur, captures, image FAT, disque GPT pour NVMe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Brique de l'hôte : elle tire `std`, la porte ne la construit pas pour la
+# cible sans `std` et n'y exige pas `#![no_std]`.
+# Ni Miri : il lance des processus (QEMU, fsck.fat), ce que l'interprète
+# ne fait pas ; ses lectures de données hostiles passent par gres-secu et
+# gres-gpt, qui y sont, eux, éprouvés.
+[package.metadata.gres]
+hote = true
+miri = false
+
+[dependencies]
+gres-crc32.workspace = true
+gres-gpt.workspace = true
+gres-secu.workspace = true
+
+[dev-dependencies]
+gres-essai.workspace = true
+
+[lints]
+workspace = true

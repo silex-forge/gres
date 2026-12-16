@@ -1,5 +1,33 @@
 # Journal des versions de Grès
 
+## 0.3.0 — 2026-12-16 · « Un banc pour tous »
+
+- `gres-banc`, nouvelle brique de l'hôte (jamais embarquée) : le banc QEMU
+  commun à Basalte, Galet et l'assemblage — OVMF trouvé par variables
+  d'environnement ou chemins connus (Arch, Debian et Ubuntu, Fedora) ;
+  `Builder` (q35, KVM ou émulation, mémoire, résolution, ESP en dossier ou
+  en image, disque NVMe, sortie de débogage, redémarrage) et `Machine`
+  (attente d'un motif sur la console série avec délai, attente de la fin,
+  moniteur, touches, souris, captures) ; `Picture` (PPM lu comme une
+  donnée hostile) ; `FatImage` (ESP FAT16 sans outil extérieur, validée
+  par `fsck.fat`) et `read_file` (relecture hostile : chaînes qui
+  bouclent ou rompues refusées) ; `GptDisk` (disque d'essai à amorce
+  protectrice, table principale et copie, relu par `gres-gpt`). Délais
+  partout, erreurs typées.
+- Scénario réel : une ESP dont l'application UEFI, assemblée dans l'essai,
+  écrit une ligne sur la console série puis éteint la machine — démarrée
+  sous KVM et en émulation pure ; une machine sans ESP capturée par le
+  moniteur. Exigé en CI (`GRES_BANC_QEMU=1`, QEMU, OVMF et dosfstools
+  installés).
+- Défaut trouvé par `fsck.fat` et corrigé avant livraison : l'étiquette
+  du secteur d'amorçage sans entrée d'étiquette dans la racine ; l'image
+  porte désormais « NO NAME ».
+- Porte : `miri = false` (raison écrite dans le Cargo.toml de la brique)
+  retire une brique de Miri — `gres-banc`, qui lance des processus ;
+  mutants : 118, dont 11 pour `gres-banc`.
+- README : la brique, et la migration de Basalte, Galet et l'assemblage
+  vers elle (fichiers remplacés, lignes estimées).
+
 ## 0.2.0 — 2026-12-16 · « Lire sans croire, essayer sans tricher »
 
 - `gres-secu`, nouvelle brique `no_std`, sans allocation, sans `unsafe` :

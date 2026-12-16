@@ -31,9 +31,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gres-crc32, gres-essai, gres-gpt, gres-secu]
+        crate: [gres-banc, gres-crc32, gres-essai, gres-gpt, gres-secu]
     steps:
       - uses: actions/checkout@v4
+      # Le banc démarre de vraies machines : QEMU, OVMF et fsck.fat, et le
+      # scénario QEMU y est exigé (sauté seulement là où QEMU manque).
+      - name: QEMU, OVMF et dosfstools pour gres-banc
+        if: matrix.crate == 'gres-banc'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf dosfstools
+          echo "GRES_BANC_QEMU=1" >> "$GITHUB_ENV"
       # Sans argument, rustup installe la chaîne de rust-toolchain.toml
       # (1.96.0, rustfmt, clippy, cible x86_64-unknown-none).
       - name: Chaîne de rust-toolchain.toml

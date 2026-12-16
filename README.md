@@ -12,9 +12,9 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.2.0** — le lecteur de tables GPT et la somme qu'il utilise, la
-lecture sûre de données hostiles sur laquelle il repose, et les outils
-d'essai communs (jamais livrés).
+**État : 0.3.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+lecture sûre de données hostiles sur laquelle il repose, les outils
+d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés).
 
 ## Principes
 
@@ -45,6 +45,7 @@ Décision de l'utilisateur, à tenir pour toute brique :
 | `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
 | `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. Repose sur `gres-crc32` et `gres-secu`. | aucune |
 | `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
+| `gres-banc` | Banc d'essai QEMU commun (brique de l'hôte, jamais embarquée) : OVMF, machine q35 sous KVM ou émulée, console série avec délai et motif attendu, moniteur (touches, souris, captures), image FAT de l'ESP, disque GPT d'essai pour NVMe. | aucune |
 | `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
 
 ### `gres-gpt`
@@ -156,6 +157,52 @@ Brique de l'hôte (`[package.metadata.gres] hote = true` : `std`, ni
 `gres-gpt` s'en sert pour tous ses essais (son disque d'essai est un
 `MemDisk` vu comme un `SectorRead`).
 
+### `gres-banc`
+
+Les parties vraiment communes des bancs de Basalte, de Galet et de
+l'assemblage (`systeme/xtask`), sans rien de propre à l'un d'eux (ni
+scénarios, ni construction, ni parallélisme) ; aucune brique de Grès
+n'entre pour autant dans le noyau : seuls les outils de l'hôte s'en
+servent.
+
+- `Ovmf::locate("GALET")` : `GALET_OVMF_CODE` et `GALET_OVMF_VARS` (les
+  deux ou aucune), sinon les chemins connus d'Arch, de Debian et Ubuntu,
+  de Fedora ; erreur qui dit ce qui a été cherché.
+- `Builder` : `Builder::new(ovmf, dossier).kvm(kvm_wanted("X_NO_KVM"))
+  .memory_mib(1024).resolution(2560, 1600).esp(Esp::Dir(..) |
+  Esp::Image(..)).nvme(image).debug_exit(true).start()?` ; copie des
+  variables d'OVMF par machine, `-no-reboot`, réseau restreint, `args()`
+  pour voir la ligne de commande sans rien lancer.
+- `Machine` : `wait_for(motif, délai)` sur la console série (journal
+  plafonné à 4 Mio, fin du journal dans l'erreur), `wait_exit(délai)`,
+  `monitor`, `key`, `mouse_move` (par pas de 100 au plus), `mouse_left`,
+  `screenshot(délai)` → `Picture` ; arrêtée quand elle est lâchée.
+- `Picture::from_ppm` : capture lue comme une donnée hostile (P6, 255
+  niveaux, 16 384 pixels de côté au plus, nombre d'octets exact).
+- `fat::FatImage` : ESP FAT16 sans outil extérieur ni droits
+  d'administrateur (noms 8.3, dossiers, copie d'un arbre de l'hôte),
+  vérifiée par `fsck.fat -n` ; `fat::read_file` relit ce que l'invité a
+  écrit en tenant l'image pour hostile (chaînes qui bouclent ou rompues,
+  champs absurdes).
+- `disk::GptDisk` : disque d'essai avec amorce protectrice, table
+  principale et copie de fin de disque, relu par `gres-gpt` dans les
+  essais.
+
+Toutes les attentes ont un délai ; toutes les erreurs sont typées
+(`Error::Timeout`, `Ended`, `Io`, `Ovmf`, `Picture`, `Fat`, `Disk`).
+
+Preuves : essais sur l'hôte (chemins d'OVMF, ligne de commande, captures
+saines et hostiles, images FAT relues et vérifiées par `fsck.fat`,
+campagne d'images abîmées, disques GPT relus par `gres-gpt`) ; un
+**scénario réel** : une ESP dont l'application UEFI (une cinquantaine
+d'octets de code assemblés dans l'essai, sans shell UEFI, que tous les
+OVMF n'ont pas) écrit une ligne sur la console série puis éteint la
+machine, démarrée sous KVM puis en émulation pure ; une machine sans ESP
+qui attend, capturée par le moniteur ; mutants de ses contrôles de
+lecture. `GRES_BANC_QEMU=1` exige le scénario (la CI l'exige), sinon il
+est sauté là où QEMU ou OVMF manquent ; `GRES_BANC_NO_KVM` le force en
+émulation. Hors Miri (`miri = false` : il lance des processus).
+
 ## Ajouter une brique
 
 1. Un sujet, une crate : `crates/gres-<sujet>/`, paquet `gres-<sujet>`,
@@ -190,7 +237,8 @@ Brique de l'hôte (`[package.metadata.gres] hote = true` : `std`, ni
 
 La porte joue aussi la cible de fuzzing d'une brique qui en a une
 (`examples/fuzz.rs`, `FUZZ_SECONDS` secondes, 20 par défaut, espace
-d'adressage plafonné).
+d'adressage plafonné). QEMU, OVMF et `fsck.fat` (dosfstools) servent aux
+essais de `gres-banc`.
 
 Chaîne stable 1.96.0 (`rust-toolchain.toml`) ; Miri sur la chaîne nocturne
 figée `nightly-2026-12-06`. La CI joue la porte, Miri et les mutants brique
@@ -305,6 +353,32 @@ son écrivain le décide.
   autre projet en a besoin. Les essais de `quartz-gpt` (campagnes
   comprises) sont déjà repris par `gres-gpt` sur `gres-essai`.
   Estimation : 150 lignes retirées de `quartz-essai`.
+
+### Basalte, Galet et l'assemblage → `gres-banc`
+
+Chacun garde ses scénarios, sa construction, son parallélisme et son
+écran propre ; seules les parties communes passent au banc.
+
+- Basalte (`xtask`) : `ovmf.rs` (251 lignes) → `gres_banc::Ovmf`
+  (`Ovmf::locate("BASALTE")`) ; dans `qemu.rs` (314) et `runner.rs` (686),
+  la ligne de commande, le lancement, l'attente sur la console série, le
+  moniteur et l'arrêt → `Builder` et `Machine` ; dans `screen.rs` (501),
+  la lecture PPM et la comparaison de pixels → `Picture`. Ce qui reste :
+  l'image de démarrage et la lecture de ses écrans propres. Estimation :
+  550 à 750 lignes retirées.
+- Galet (`xtask`) : `ovmf.rs` (248) → `Ovmf` ; `fatimg.rs` (134) →
+  `FatImage` ; `qemu.rs` (366) et `runner.rs` (686) → `Builder` et
+  `Machine` ; la lecture PPM de `screen.rs` (494) → `Picture`.
+  Estimation : 650 à 850 lignes retirées.
+- Assemblage (`systeme/xtask`) : `qemu.rs` (560) → `Builder`, `Machine`
+  (son `nvme`, son `debug_exit`) ; `picture.rs` (237) → `Picture` ; dans
+  `disque.rs` (282), la table GPT écrite à la main → `GptDisk` (la
+  partition ext4 faite par `mke2fs -d` reste). Estimation : 500 à 650
+  lignes retirées.
+- Différences à vérifier à l'adoption : le banc ne force pas de `-smp`
+  (`arg("-smp")` pour le garder), écrit la console série dans
+  `serie.log` du dossier de la machine, et attend toujours avec un délai
+  (aucune attente sans fin).
 
 ## Licence
 

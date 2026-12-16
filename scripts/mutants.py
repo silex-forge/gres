@@ -38,6 +38,9 @@ GPT = ("gres-gpt", "src/lib.rs")
 CRC = ("gres-crc32", "src/lib.rs")
 SECU = ("gres-secu", "src/lib.rs")
 ESSAI_DISK = ("gres-essai", "src/disk.rs")
+BANC_FAT = ("gres-banc", "src/fat.rs")
+BANC_PICTURE = ("gres-banc", "src/picture.rs")
+BANC_DISK = ("gres-banc", "src/disk.rs")
 
 # (brique, fichier, texte d'origine, texte muté). Le texte d'origine doit
 # apparaître une seule fois dans le fichier.
@@ -157,6 +160,18 @@ MUTANTS = [
     (*ESSAI_DISK, "if self.fail_call == Some(call) || touched {", "if touched {"),
     (*ESSAI_DISK, "if self.fail_call == Some(call) || touched {", "if self.fail_call == Some(call) {"),
     (*ESSAI_DISK, "        self.flushes += 1;", ""),
+    # gres-banc : ce qu'il relit de l'invité, et les disques qu'il refuse.
+    (*BANC_FAT, "            if chain.len() > self.clusters {", "            if false {"),
+    (*BANC_FAT, "        if cluster < 0xFFF8 && !chain.is_empty() {", "        if false {"),
+    (*BANC_PICTURE, "        if data.len() != len {", "        if data.len() < len {"),
+    (*BANC_PICTURE, "        if x >= self.width || y >= self.height {", "        if x > self.width || y >= self.height {"),
+    (*BANC_PICTURE, "        if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {", "        if !(0..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {"),
+    (*BANC_PICTURE, "        if (self.width, self.height) != (other.width, other.height) {", "        if false {"),
+    (*BANC_DISK, "        if part.first < FIRST_USABLE || last > self.last_usable() {", "        if last > self.last_usable() {"),
+    (*BANC_DISK, "        if part.first < FIRST_USABLE || last > self.last_usable() {", "        if part.first < FIRST_USABLE {"),
+    (*BANC_DISK, "            .any(|p| part.first < p.first + p.sectors && p.first < part.first + part.sectors)", "            .any(|p| part.first < p.first + p.sectors && p.first < part.first)"),
+    (*BANC_DISK, "        if part.name.encode_utf16().count() > 36 {", "        if part.name.encode_utf16().count() > 37 {"),
+    (*BANC_DISK, "        if part.content.len() as u64 > part.sectors * SECTOR {", "        if false {"),
 ]
 
 

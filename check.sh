@@ -14,7 +14,8 @@
 # défaut) et Miri (MIRI_SECONDS secondes au plus par brique, 900 par
 # défaut). Une brique de l'hôte (`[package.metadata.gres] hote = true` :
 # outils d'essai, banc) tire `std` : ni `#![no_std]` exigé, ni construction
-# pour la cible sans `std`.
+# pour la cible sans `std`. `miri = false` (avec sa raison écrite dans le
+# Cargo.toml de la brique) la retire de Miri.
 # REQUIRE_MIRI=1 : échec si la chaîne de Miri manque (au lieu de sauter).
 # Sur une machine partagée, lancer dans un cgroup à mémoire plafonnée.
 set -euo pipefail
@@ -54,8 +55,11 @@ if what == "names":
     print("\n".join(sorted(p["name"] for p in packages)))
     sys.exit(0)
 package = next(p for p in packages if p["name"] == name)
+gres = (package.get("metadata") or {}).get("gres", {})
 if what == "host":
-    print("1" if (package.get("metadata") or {}).get("gres", {}).get("hote") else "0")
+    print("1" if gres.get("hote") else "0")
+elif what == "miri":
+    print("0" if gres.get("miri") is False else "1")
 elif what == "features":
     print("\n".join(sorted(f for f in package["features"] if f != "default")))
 elif what == "foreign":
@@ -132,6 +136,10 @@ check_crate() {
 
 miri_crate() {
     local crate="$1"
+    if [[ "$(describe miri "$crate")" == 0 ]]; then
+        step "$crate : hors Miri (\`miri = false\`, raison dans son Cargo.toml)"
+        return
+    fi
     step "$crate : Miri (${MIRI_SECONDS:-900} s au plus)"
     timeout "${MIRI_SECONDS:-900}" cargo "+${MIRI_TOOLCHAIN}" miri test --quiet -p "$crate" --all-features
 }
