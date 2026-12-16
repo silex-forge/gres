@@ -1,0 +1,15 @@
+[package]
+name = "gres-gpt"
+description = "Table de partitions GPT lue comme une donnée hostile, sans allocation : en-tête, entrées, sommes, bornes et chevauchements vérifiés, secteurs de 512 ou 4 096 octets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gres-crc32.workspace = true
+
+[lints]
+workspace = true

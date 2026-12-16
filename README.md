@@ -1,0 +1,209 @@
+# Grès
+
+**Les petites briques partagées de Silex : une crate par sujet, rien en
+dessous, chaque octet lu tenu pour hostile.**
+
+Grès est la boîte à briques du système d'exploitation
+[Silex](https://github.com/silex-forge/silex), un micro-noyau à capacités
+écrit en Rust. Quand deux projets de Silex écrivent chacun leur lecteur du
+même format, la brique commune vient ici, une fois, avec l'union de leurs
+vérifications et de leurs essais.
+
+Le grès est fait de grains cimentés : de petites pièces, chacune simple,
+qui tiennent ensemble.
+
+**État : 0.1.0** — la première brique, le lecteur de tables GPT, et la
+somme qu'il utilise.
+
+## Principes
+
+Décision de l'utilisateur, à tenir pour toute brique :
+
+- **Le plus modulaire possible : une crate par sujet, jamais de crate
+  fourre-tout.** Chaque projet ne prend que les briques dont il a besoin, et
+  seules les parties utilisées entrent dans son binaire (le chargeur Galet a
+  un plafond de 320 Kio). Le noyau, Basalte, reste autonome : aucune brique
+  n'est pensée pour y entrer.
+- **Grès est tout en bas** : aucune dépendance vers un autre projet de
+  Silex, aucune dépendance tierce, aucun C. Une brique ne dépend que
+  d'autres briques de Grès.
+- **Chaque crate est `no_std`, sans allocation par défaut** ; ce qui coûte
+  (allocation, journaux…) est derrière une fonctionnalité Cargo désactivée
+  par défaut. **`unsafe` est interdit** (`#![forbid(unsafe_code)]`) sauf
+  justification écrite.
+- **Toute donnée lue (disque, fil, micrologiciel) est hostile** : bornes
+  vérifiées, aucune panique sur entrée, erreurs typées.
+- **La CI vérifie chaque crate seule** : construction `no_std` pour
+  `x86_64-unknown-none`, format, clippy `-D warnings`, essais, Miri, et
+  chaque fonctionnalité isolément.
+
+## Les briques
+
+| Brique | Rôle | Fonctionnalités |
+|---|---|---|
+| `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
+| `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. | aucune |
+
+### `gres-gpt`
+
+Deux façons de lire, la même vérification :
+
+- **par le disque** : l'appelant implémente `SectorRead` (taille de
+  secteur, nombre de secteurs, lecture de secteurs entiers) et fournit un
+  tampon ; `read(&mut disque, &mut tampon)` y lit le secteur 1, puis les
+  entrées. Deux lectures au plus, jamais hors du disque. 16 Kio de tampon
+  suffisent aux tables courantes, `TABLE_BYTES_MAX` (64 Kio) à toutes ;
+- **par les octets** : `Header::parse(secteur_1, secteurs_du_disque)`, puis
+  `header.table(octets_des_entrées)`.
+
+Les deux rendent une `Table` vérifiée **en entier**, qui vit dans les
+octets de l'appelant (rien n'est relu du disque, qui ne peut donc pas
+changer entre la vérification et l'usage) :
+`table.partitions()` les énumère dans l'ordre de la table,
+`table.find(type, identifiant)` rend celle qui y est une fois exactement,
+`partition.absolute(lba, n)` traduit une adresse relative à la partition
+en adresse de disque, ou refuse.
+
+Ce qui est vérifié avant de rendre quoi que ce soit :
+
+| Vérification | Erreur |
+|---|---|
+| secteurs de 512 ou de 4 096 octets | `SectorSize` |
+| tampon, ou octets d'entrées, assez longs | `Short` |
+| signature `EFI PART` et révision 1.0 | `Signature` |
+| taille d'en-tête entre 92 octets et le secteur, somme de l'en-tête | `Header` |
+| en-tête au secteur 1 ; entrées entre le secteur 2 et le début de la zone utilisable ; zone utilisable à l'endroit et sur le disque ; taille du disque en octets sur 64 bits ; disque d'au moins deux secteurs | `Bounds` |
+| 1 à 128 entrées, de 128, 256 ou 512 octets | `Layout` |
+| somme des entrées | `Table` |
+| chaque entrée non vide à l'endroit et dans la zone utilisable | `Entry` |
+| aucune paire d'entrées qui se chevauche (vérifié après chaque entrée seule : une table mal formée est dite `Entry` avant tout chevauchement) | `Overlap` |
+| la partition cherchée y est, une seule fois | `Absent`, `Ambiguous` |
+
+`read` rend `ReadError::Device(e)` avec l'erreur du périphérique telle
+quelle, ou `ReadError::Gpt(erreur)`.
+
+Limites dites : seul l'en-tête principal est lu (un en-tête abîmé est une
+erreur, pas une réparation par la copie de fin de disque) ; rien n'est
+jamais écrit ; les attributs des entrées ne sont pas rendus.
+
+Taille : un usage minimal (lire la table, chercher une partition, traduire
+une adresse) ajoute **environ 2,9 Kio** de code à un binaire
+`x86_64-unknown-none` (mesuré : 2 911 octets de `.text` contre 9 sans,
+`opt-level = "s"`, LTO, somme CRC-32 et lecteur de secteurs d'essai
+compris), aucune donnée constante ; le tampon (16 Kio pour une table
+courante) est celui de l'appelant.
+
+Preuves : les essais d'`ardoise-gpt` (tables faites par `sfdisk`, en 512 et
+en 4 096) et de `quartz-gpt` (tables fabriquées champ par champ), adaptés
+et joués pour les deux tailles de secteur ; les lectures surveillées par un
+disque d'essai qui panique à toute lecture hors de lui ; cinq campagnes de
+cas hostiles déterministes (`GRES_CASES=n` pour en jouer plus) ; Miri ; une
+liste de mutants sans survivant (`scripts/mutants.py`).
+
+## Ajouter une brique
+
+1. Un sujet, une crate : `crates/gres-<sujet>/`, paquet `gres-<sujet>`,
+   ajouté aux `members` du `Cargo.toml` racine, `version.workspace = true`
+   et `[lints] workspace = true`.
+2. `src/lib.rs` commence par `#![no_std]` et `#![forbid(unsafe_code)]`
+   (`check.sh` le vérifie). Pas d'`alloc` par défaut : une fonctionnalité
+   Cargo désactivée par défaut, si la brique en a vraiment besoin.
+3. Dépendances : d'autres briques de Grès seulement, par
+   `[workspace.dependencies]` (`check.sh` refuse tout le reste, et tout
+   `build.rs`).
+4. Essais d'abord (TDD) : cas nominaux, chaque refus, une campagne de cas
+   hostiles déterministe ; ils passent sous Miri (campagnes réduites sous
+   `cfg(miri)`).
+5. Ses mutants dans `scripts/mutants.py` : chaque contrôle retiré ou faussé
+   doit faire échouer un essai.
+6. La brique dans les matrices de `.github/workflows/ci.yml`, une ligne au
+   tableau ci-dessus, une section « Migration » pour les projets qui la
+   prendront, une entrée au `CHANGELOG.md`.
+
+## Porte de qualité
+
+```sh
+./check.sh                      # toutes les briques, Miri compris
+./check.sh --no-miri gres-gpt   # une brique, sans Miri
+./check.sh --miri-only          # Miri seul
+./check.sh --mutants gres-gpt   # en plus, ses mutants
+```
+
+Chaîne stable 1.96.0 (`rust-toolchain.toml`) ; Miri sur la chaîne nocturne
+figée `nightly-2026-12-06`. La CI joue la porte, Miri et les mutants brique
+par brique. `sfdisk` (util-linux) est nécessaire aux essais de `gres-gpt`.
+
+## Migration
+
+Grès ne modifie aucun autre dépôt : chaque projet adopte une brique quand
+son écrivain le décide.
+
+### Ardoise → `gres-gpt` (remplace `ardoise-gpt`)
+
+- Dépendance : `gres-gpt` (et `gres-crc32` en dépendance d'essai si les
+  essais refont des sommes) à la place d'`ardoise-gpt` ; la crate
+  `ardoise-gpt` disparaît.
+- Lecture : implémenter `SectorRead` sur le périphérique de blocs (secteurs
+  de 512 octets, `sector_count = block_count × 8`, `read_sectors` par
+  `read_bytes(dev, lba × 512, buf)`) et passer un tampon (16 Kio, ou
+  `TABLE_BYTES_MAX` pour toute table) : `read(&mut disque, &mut tampon)?
+  .partitions()` remplace `ardoise_gpt::read(dev)?` ; plus de `Vec` (les
+  partitions s'énumèrent, `collect` si besoin).
+- Champs : `type_guid` → `kind` (un `Guid`, `.0` pour les octets),
+  `guid` → `unique`, `first_byte` → `first × 512`, `bytes` → `sectors ×
+  512` (les deux tiennent sur 64 bits, c'est vérifié), `name` reste
+  `[u16; 36]` et `name()` le rend coupé au premier zéro.
+  `LINUX_FILESYSTEM` devient un `Guid`.
+- Erreurs : `Io` → `ReadError::Device` ; `NoTable` → `Signature` ;
+  `BadHeader` → `Header`, `Bounds` (propre adresse) ou `SectorSize` ;
+  `BadEntries` → `Layout`, `Bounds` ou `Table` ; `BadPartition` → `Entry`
+  ou `Overlap`.
+- Plus strict qu'avant, à dire aux utilisateurs : révision 1.0 exigée ;
+  tailles d'entrée 136, 144… (non conformes) refusées ; au moins une
+  entrée ; une partition doit être dans la zone utilisable de l'en-tête
+  (plus seulement sur le disque) — une partition qui commence au secteur 2
+  ou qui finit au dernier secteur du disque est refusée, comme des entrées
+  posées ailleurs qu'entre le secteur 2 et la zone utilisable ; deux
+  partitions qui se chevauchent font refuser toute la table.
+- Plus large : disques à secteurs de 4 096 octets.
+- Essais : ceux de `crates/ardoise-gpt/tests/gpt.rs` sont repris dans
+  `gres-gpt` (`tests/sfdisk.rs`) et peuvent être retirés ; Ardoise garde
+  un essai de bout en bout de son adaptateur `SectorRead`.
+- Lignes retirées, estimées : environ 450 (la crate `ardoise-gpt`, 174
+  lignes de code et 283 d'essais) ; environ 30 ajoutées (l'adaptateur
+  `SectorRead` et son essai).
+
+### Quartz → `gres-gpt` (remplace `quartz-gpt`, branche `travail/partition`)
+
+- Dépendance : `gres-gpt` à la place de `quartz-gpt` ; la crate disparaît
+  avant d'être publiée. `quartz-essai` n'est plus nécessaire à ces essais.
+- Lecture par les octets, comme aujourd'hui :
+  `Header::parse(secteur_1, secteurs)?.find(&entrées, type, id)?` devient
+  `Header::parse(secteur_1, secteurs)?.table(&entrées)?.find(type, id)?` ;
+  ou, mieux, `read` avec un `SectorRead` sur le pilote de blocs, qui fait
+  les deux lectures et les borne.
+- `ENTRIES` → `MAX_ENTRIES` ; `TABLE_BYTES` (16 Kio, entrées de 128
+  octets) → `header.table_bytes()` pour la table lue, `TABLE_BYTES_MAX`
+  (64 Kio) pour un tampon qui convient à toute table ; `ENTRY_BYTES` n'est
+  plus public (les entrées de 256 et 512 octets sont lues).
+- `Partition { first, blocks }` → `Partition { first, sectors, … }` (plus
+  `index`, `kind`, `unique`, `name`) ; `absolute(lba, n)` inchangé.
+  `Guid` et `Guid::from_fields` inchangés.
+- Erreurs : mêmes noms, plus `SectorSize` (un secteur qui n'est ni de 512
+  ni de 4 096 octets, au lieu de `Short` pour un bloc de moins de 92
+  octets).
+- Plus large qu'avant : entrées de 256 et 512 octets ; énumération de
+  toutes les partitions ; noms. Plus strict : la taille du disque en
+  octets doit tenir sur 64 bits.
+- Essais : ceux de `crates/quartz-gpt/tests/gpt.rs` (y compris les trois
+  campagnes) sont repris dans `gres-gpt` (`tests/table.rs`,
+  `tests/hostile.rs`) et peuvent être retirés ; les 37 mutants de
+  `quartz-gpt` ont chacun leur analogue dans la liste de Grès
+  (`scripts/mutants.py`) et sortent de celle de Quartz.
+- Lignes retirées, estimées : environ 730 (la crate `quartz-gpt` : 260
+  lignes de code, 454 d'essais, son manifeste) et les 37 lignes de
+  mutants ; quelques lignes changées à l'appel.
+
+## Licence
+
+Au choix, [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE).

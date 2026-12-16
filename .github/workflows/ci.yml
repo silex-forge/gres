@@ -1,0 +1,83 @@
+# Intégration continue de Grès : chaque brique vérifiée seule, en travaux
+# parallèles (porte sur la chaîne stable, Miri sur la chaîne nocturne
+# figée, mutants).
+name: CI
+
+# Pas de déclencheur sur les tags : un tag ne se pose que sur un SHA déjà
+# vert de main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Chaîne nocturne figée qui porte Miri : la même que dans check.sh.
+  MIRI_TOOLCHAIN: nightly-2026-12-06
+
+jobs:
+  check:
+    name: ${{ matrix.crate }} (fmt, dépendances, clippy, no_std, essais, doc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [gres-crc32, gres-gpt]
+    steps:
+      - uses: actions/checkout@v4
+      # Sans argument, rustup installe la chaîne de rust-toolchain.toml
+      # (1.96.0, rustfmt, clippy, cible x86_64-unknown-none).
+      - name: Chaîne de rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: check-${{ matrix.crate }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - name: ./check.sh --no-miri ${{ matrix.crate }}
+        env:
+          CARGO_BUILD_JOBS: "4"
+          RUST_TEST_THREADS: "4"
+        run: ./check.sh --no-miri "${{ matrix.crate }}"
+
+  miri:
+    name: Miri (${{ matrix.crate }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [gres-crc32, gres-gpt]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chaîne nocturne et Miri
+        run: |
+          rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src
+          cargo "+$MIRI_TOOLCHAIN" miri setup
+      - name: ./check.sh --miri-only ${{ matrix.crate }}
+        env:
+          REQUIRE_MIRI: "1"
+          MIRI_SECONDS: "900"
+        run: ./check.sh --miri-only "${{ matrix.crate }}"
+
+  mutants:
+    name: Mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chaîne de rust-toolchain.toml
+        run: rustup toolchain install
+      - name: scripts/mutants.py
+        env:
+          CARGO_BUILD_JOBS: "4"
+        run: python3 -I scripts/mutants.py

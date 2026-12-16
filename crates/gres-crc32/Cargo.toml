@@ -1,0 +1,12 @@
+[package]
+name = "gres-crc32"
+description = "Somme CRC-32 (IEEE 802.3, celle de la GPT et de zlib), calculée bit à bit, d'un coup ou par morceaux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

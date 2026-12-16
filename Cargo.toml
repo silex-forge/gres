@@ -1,0 +1,50 @@
+# Grès : les petites briques partagées de Silex.
+# Une crate par sujet, chacune `no_std`, sans allocation par défaut, sans
+# `unsafe`, sans dépendance tierce ni vers un autre projet de Silex.
+[workspace]
+resolver = "3"
+members = ["crates/gres-crc32", "crates/gres-gpt"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/silex-forge/gres"
+rust-version = "1.96"
+publish = false
+
+# Les briques entre elles, par chemin : jamais rien d'autre.
+[workspace.dependencies]
+gres-crc32 = { path = "crates/gres-crc32" }
+
+# `unsafe_code` est refusé partout ; chaque brique le verrouille en plus par
+# `#![forbid(unsafe_code)]` dans sa source.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+
+# Les essais gardent les vérifications de débordement : une arithmétique
+# fautive panique pendant les campagnes au lieu de passer.
+[profile.test]
+overflow-checks = true
+
+[profile.release]
+overflow-checks = true
+
+# Briques optimisées même en essai (vérifications de débordement gardées) :
+# les campagnes restent rapides.
+[profile.dev.package.gres-crc32]
+opt-level = 3
+
+[profile.dev.package.gres-gpt]
+opt-level = 3
