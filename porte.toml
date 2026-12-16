@@ -1,0 +1,28 @@
+# Réglages de la porte commune de Silex pour Grès : `outils/porte.py` (la
+# porte) et `outils/mutants.py` (les mutants) les lisent.
+
+[porte]
+# Cible des briques sans `std` (une brique de l'hôte, `hote = true`, n'y
+# est pas construite).
+cible_sans_std = "x86_64-unknown-none"
+# Chaîne nocturne figée qui porte Miri.
+chaine_miri = "nightly-2026-12-06"
+# Plafond d'un essai sous Miri, en secondes ; la porte exige une marge de
+# moitié (un essai à plus de 150 s échoue), la machine de la CI étant plus
+# lente. Le plus long aujourd'hui : moins de 40 s.
+miri_plafond = 300
+# Un essai sous Miri à la fois : deux `cargo miri` en même temps
+# s'attendraient sur le verrou du dossier de construction et fausseraient
+# les durées.
+miri_taches = 1
+# Fuzzing d'une brique qui a un `examples/fuzz.rs`.
+fuzz_secondes = 20
+fuzz_memoire = "2G"
+# Dépendances permises, par préfixe de nom (et par chemin seulement).
+dependances = ["gres-"]
+
+[mutants]
+liste = "mutants.toml"
+espace_adresse = "3G"
+delai = 600
+dossiers = ["crates"]

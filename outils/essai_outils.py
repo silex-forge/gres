@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Essais des outils communs (`porte.py`, `mutants.py`) : leurs règles,
+sans lancer cargo. `python3 -I outils/essai_outils.py` depuis la racine
+d'un dépôt ; fichiers de travail dans `target/essai-outils/`."""
+import contextlib
+import io
+import pathlib
+import shutil
+import sys
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import mutants  # noqa: E402
+import porte  # noqa: E402
+
+WORK = pathlib.Path.cwd() / "target" / "essai-outils"
+
+
+def scratch(name):
+    folder = WORK / name
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    return folder
+
+
+def refused(test, function, *args):
+    """`function(*args)` fait échouer la porte (message tu)."""
+    with contextlib.redirect_stderr(io.StringIO()), test.assertRaises(SystemExit):
+        function(*args)
+
+
+def package(name="gres-x", deps=(), targets=None, metadata=None):
+    return {
+        "name": name,
+        "dependencies": list(deps),
+        "targets": targets or [],
+        "metadata": metadata,
+        "features": {},
+    }
+
+
+class Porte(unittest.TestCase):
+    def test_sizes(self):
+        self.assertEqual(porte.size("3G"), 3 << 30)
+        self.assertEqual(porte.size("512M"), 512 << 20)
+        self.assertEqual(porte.size("4K"), 4096)
+        self.assertEqual(porte.size(1234), 1234)
+
+    def test_config_defaults_and_overrides(self):
+        folder = scratch("config")
+        (folder / "porte.toml").write_text('[porte]\nmiri_plafond = 60\ndependances = ["onyx-"]\n')
+        config = porte.load_config(folder / "porte.toml")
+        self.assertEqual(config["miri_plafond"], 60)
+        self.assertEqual(config["dependances"], ["onyx-"])
+        self.assertEqual(config["cible_sans_std"], "x86_64-unknown-none")
+        self.assertEqual(config["miri_taches"], 2)
+        self.assertEqual(config["mutants"], {})
+
+    def test_only_allowed_path_dependencies(self):
+        ok = package(deps=[{"name": "gres-secu", "path": "/r/crates/gres-secu"}])
+        porte.check_dependencies("gres-x", ok, ["gres-"])
+        for bad in (
+            package(deps=[{"name": "gres-secu", "path": None}]),  # du registre
+            package(deps=[{"name": "serde", "path": "/r/serde"}]),  # tierce
+            package(targets=[{"kind": ["custom-build"], "src_path": "build.rs"}]),
+        ):
+            refused(self, porte.check_dependencies, "gres-x", bad, ["gres-"])
+
+    def test_headers(self):
+        folder = scratch("en-tetes")
+        lib = folder / "lib.rs"
+        target = [{"kind": ["lib"], "src_path": str(lib)}]
+        lib.write_text("#![no_std]\n#![forbid(unsafe_code)]\n")
+        porte.check_headers("gres-x", package(targets=target))
+        lib.write_text("#![forbid(unsafe_code)]\n")
+        refused(self, porte.check_headers, "gres-x", package(targets=target))
+        # Une brique de l'hôte n'a pas à être sans std, mais reste sans unsafe.
+        host = package(targets=target, metadata={"gres": {"hote": True}})
+        porte.check_headers("gres-x", host)
+        lib.write_text("#![no_std]\n")
+        refused(self, porte.check_headers, "gres-x", host)
+        # Un en-tête commenté ne compte pas.
+        lib.write_text("// #![no_std]\n// #![forbid(unsafe_code)]\n")
+        refused(self, porte.check_headers, "gres-x", package(targets=target))
+
+    def test_settings(self):
+        self.assertFalse(porte.is_host(package()))
+        self.assertTrue(porte.is_host(package(metadata={"gres": {"hote": True}})))
+        self.assertEqual(porte.settings(package(metadata={"gres": {"miri": False}}))["miri"], False)
+
+    def test_tranches_cover_every_test_once(self):
+        work = list(range(11))
+        for count in (1, 2, 3, 7, 11, 12):
+            seen = []
+            for index in range(1, count + 1):
+                seen += porte.in_tranche(work, index, count)
+            self.assertEqual(sorted(seen), work, count)
+        self.assertEqual(porte.in_tranche(work, 2, 3), [1, 4, 7, 10])
+
+    def test_verdict_needs_a_test_that_ran(self):
+        ok = "test result: ok. 1 passed; 0 failed; 0 ignored"
+        self.assertTrue(porte.passed(0, ok))
+        self.assertTrue(porte.passed(0, "test result: ok. 0 passed; 0 failed; 1 ignored"))
+        self.assertFalse(porte.passed(1, ok))
+        self.assertFalse(porte.passed(0, "test result: ok. 0 passed; 0 failed; 0 ignored"))
+        self.assertFalse(porte.passed(0, ""))
+
+    def test_half_margin(self):
+        results = [
+            ("a", "vite", 10.0, True, ""),
+            ("a", "juste", 150.0, True, ""),
+            ("a", "lent", 150.5, True, ""),
+            ("a", "rouge", 200.0, False, ""),
+        ]
+        self.assertEqual([r[1] for r in porte.without_margin(results, 300)], ["lent"])
+
+
+class Mutants(unittest.TestCase):
+    def test_apply_exactly_once(self):
+        self.assertEqual(mutants.apply("a < b", "<", "<="), "a <= b")
+        self.assertIsNone(mutants.apply("a < b < c", "<", "<="))
+        self.assertIsNone(mutants.apply("a > b", "<", "<="))
+
+    def test_list_beside_the_config(self):
+        folder = scratch("liste")
+        (folder / "porte.toml").write_text(
+            '[mutants]\nliste = "m.toml"\nespace_adresse = "1G"\ndelai = 5\n')
+        (folder / "m.toml").write_text(
+            '[[mutant]]\nbrique = "b"\nfichier = "src/lib.rs"\navant = "x"\napres = "y"\n')
+        settings, listed = mutants.load(folder / "porte.toml")
+        self.assertEqual(settings["espace_adresse"], 1 << 30)
+        self.assertEqual(settings["delai"], 5)
+        self.assertEqual(settings["dossiers"], ["crates"])
+        self.assertEqual(listed[0]["apres"], "y")
+
+    def test_incomplete_mutant_is_refused(self):
+        folder = scratch("incomplet")
+        (folder / "porte.toml").write_text("")
+        (folder / "mutants.toml").write_text('[[mutant]]\nbrique = "b"\navant = "x"\n')
+        refused(self, mutants.load, folder / "porte.toml")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

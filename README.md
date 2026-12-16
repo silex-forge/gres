@@ -12,9 +12,11 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.3.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+**État : 0.4.0** — le lecteur de tables GPT et la somme qu'il utilise, la
 lecture sûre de données hostiles sur laquelle il repose, les outils
-d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés).
+d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
+et la porte de qualité et les mutants communs à tous les dépôts de Silex
+(`outils/`).
 
 ## Principes
 
@@ -102,7 +104,7 @@ en 4 096) et de `quartz-gpt` (tables fabriquées champ par champ), adaptés
 et joués pour les deux tailles de secteur ; les lectures surveillées par un
 disque d'essai qui panique à toute lecture hors de lui ; cinq campagnes de
 cas hostiles déterministes (`GRES_CASES=n` pour en jouer plus) ; Miri ; une
-liste de mutants sans survivant (`scripts/mutants.py`). Depuis 0.2.0, ses
+liste de mutants sans survivant (`mutants.toml`). Depuis 0.2.0, ses
 lectures de champs, ses intervalles et ses noms passent par `gres-secu`,
 ses essais par `gres-essai`.
 
@@ -220,20 +222,36 @@ est sauté là où QEMU ou OVMF manquent ; `GRES_BANC_NO_KVM` le force en
 4. Essais d'abord (TDD) : cas nominaux, chaque refus, une campagne de cas
    hostiles déterministe ; ils passent sous Miri (campagnes réduites sous
    `cfg(miri)`).
-5. Ses mutants dans `scripts/mutants.py` : chaque contrôle retiré ou faussé
+5. Ses mutants dans `mutants.toml` : chaque contrôle retiré ou faussé
    doit faire échouer un essai.
-6. La brique dans les matrices de `.github/workflows/ci.yml`, une ligne au
-   tableau ci-dessus, une section « Migration » pour les projets qui la
-   prendront, une entrée au `CHANGELOG.md`.
+6. La brique dans la matrice `check` de `.github/workflows/ci.yml` (Miri,
+   en tranches, la prend seul), une ligne au tableau ci-dessus, une
+   section « Migration » pour les projets qui la prendront, une entrée au
+   `CHANGELOG.md`.
 
 ## Porte de qualité
 
 ```sh
-./check.sh                      # toutes les briques, Miri compris
-./check.sh --no-miri gres-gpt   # une brique, sans Miri
-./check.sh --miri-only          # Miri seul
-./check.sh --mutants gres-gpt   # en plus, ses mutants
+./check.sh                          # toutes les briques, Miri compris
+./check.sh --sans-miri gres-gpt     # une brique, sans Miri
+./check.sh --miri-seul --tranche 2/3  # Miri seul, une tranche sur trois
+./check.sh --mutants gres-gpt       # en plus, ses mutants
+python3 -I outils/mutants.py gres-secu  # les mutants seuls
 ```
+
+`check.sh` essaie d'abord les outils (`outils/essai_outils.py`), puis
+lance `outils/porte.py`, réglé par `porte.toml`. Pour chaque brique, seule :
+format ; dépendances permises seulement (préfixes de `porte.toml`, par
+chemin ; ni tierce, ni `build.rs`, donc aucun C) ; `#![forbid(unsafe_code)]`
+et, hors brique de l'hôte, `#![no_std]` ; sans fonctionnalité puis avec
+chacune isolément, clippy `-D warnings` et construction pour la cible sans
+`std` ; essais ; documentation ; fuzzing. Puis Miri : **un processus par
+essai**, chacun mesuré et tué au plafond (`miri_plafond`, 300 s), et la
+porte exige une **marge de moitié** (un essai vert à plus de 150 s
+échoue : la machine de la CI est plus lente) ; les plus lents sont
+affichés ; `--tranche i/n` répartit les essais entre des travaux. Une
+étape n'est verte que si elle a produit tous ses résultats (chaque essai
+listé a un verdict, et un verdict vert exige un essai qui a tourné).
 
 La porte joue aussi la cible de fuzzing d'une brique qui en a une
 (`examples/fuzz.rs`, `FUZZ_SECONDS` secondes, 20 par défaut, espace
@@ -241,8 +259,33 @@ d'adressage plafonné). QEMU, OVMF et `fsck.fat` (dosfstools) servent aux
 essais de `gres-banc`.
 
 Chaîne stable 1.96.0 (`rust-toolchain.toml`) ; Miri sur la chaîne nocturne
-figée `nightly-2026-12-06`. La CI joue la porte, Miri et les mutants brique
-par brique. `sfdisk` (util-linux) est nécessaire aux essais de `gres-gpt`.
+figée `nightly-2026-12-06`. La CI joue la porte brique par brique, Miri en
+trois tranches et les mutants. `sfdisk` (util-linux) est nécessaire aux
+essais de `gres-gpt`.
+
+### Les outils communs (`outils/`)
+
+Écrits pour servir à tout dépôt Rust de Silex, sans dépendance hors de
+Python 3.11 (`tomllib`) et de cargo :
+
+- `outils/porte.py` : la porte ci-dessus. Réglages dans `porte.toml` à la
+  racine du dépôt : `cible_sans_std`, `chaine_miri`, `miri_plafond`,
+  `miri_taches`, `fuzz_secondes`, `fuzz_memoire`, `dependances` ; par
+  brique, `[package.metadata.gres]` : `hote = true` (brique de l'hôte),
+  `miri = false` (hors Miri, raison écrite à côté).
+- `outils/mutants.py` : les mutants écrits à la main de `mutants.toml`
+  (`brique`, `fichier`, `avant`, `apres`), joués sur une copie des sources
+  (l'arbre de travail n'est jamais touché), sous plafond d'espace
+  d'adressage et délai (`[mutants]` de `porte.toml`) ; échec si un mutant
+  survit, ne compile pas, ou si son texte n'apparaît pas exactement une
+  fois.
+- `outils/essai_outils.py` : leurs essais (configuration, dépendances,
+  en-têtes, tranches, verdicts, marge, mutants), sans cargo.
+
+Un dépôt les adopte en copiant `outils/` à une version de Grès dite dans
+son CHANGELOG, en écrivant son `porte.toml` et son `mutants.toml`, et en
+réduisant son `check.sh` aux deux lignes de celui de Grès (plus ce qui lui
+est propre).
 
 ## Migration
 
@@ -310,7 +353,7 @@ son écrivain le décide.
   campagnes) sont repris dans `gres-gpt` (`tests/table.rs`,
   `tests/hostile.rs`) et peuvent être retirés ; les 37 mutants de
   `quartz-gpt` ont chacun leur analogue dans la liste de Grès
-  (`scripts/mutants.py`) et sortent de celle de Quartz.
+  (`mutants.toml`) et sortent de celle de Quartz.
 - Lignes retirées, estimées : environ 730 (la crate `quartz-gpt` : 260
   lignes de code, 454 d'essais, son manifeste) et les 37 lignes de
   mutants ; quelques lignes changées à l'appel.
@@ -379,6 +422,32 @@ Chacun garde ses scénarios, sa construction, son parallélisme et son
   (`arg("-smp")` pour le garder), écrit la console série dans
   `serie.log` du dossier de la machine, et attend toujours avec un délai
   (aucune attente sans fin).
+
+### Tous les dépôts → `outils/` (porte et mutants communs)
+
+Ce que chacun retire en adoptant `outils/porte.py` et `outils/mutants.py`
+(lignes estimées ; chaque projet garde ce qui lui est propre) :
+
+- Quartz : `check.sh` (215 lignes) réduit à l'appel de la porte et à ses
+  étapes propres ; `scripts/mutants.py` (437) → `outils/mutants.py` et sa
+  liste passe dans `mutants.toml`. Estimation : 450 à 550 lignes retirées.
+- Onyx : `check.sh` (209), `scripts/porte.sh` (220) et
+  `scripts/essai-porte.sh` (354) → `outils/porte.py` et
+  `outils/essai_outils.py` (ses cibles de fuzzing multiples restent à
+  appeler par son `check.sh`, la porte n'en joue qu'une par brique) ;
+  `scripts/mutants.py` (338) → `outils/mutants.py` et `mutants.toml`.
+  Estimation : 800 à 950 lignes retirées.
+- Ardoise : `check.sh` (327) réduit à l'appel de la porte et à ses
+  scénarios propres. Estimation : 200 à 250 lignes retirées.
+- Jaspe : `check.sh` (320), de même. Estimation : 200 à 250 lignes
+  retirées.
+- Basalte et Galet : leur porte vit dans `xtask` (`check.rs`), avec la
+  construction de leurs images et leurs scénarios ; rien d'obligé. Ils
+  peuvent prendre `outils/mutants.py` pour leurs listes de mutants.
+- À régler à l'adoption : `dependances` (préfixes du projet, plus
+  `gres-`), `miri_plafond` mesuré sur leurs essais les plus lents (la
+  porte affiche les huit plus lents), et Miri par essai au lieu de Miri
+  par brique.
 
 ## Licence
 

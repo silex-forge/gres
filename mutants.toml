@@ -1,0 +1,721 @@
+# Mutants écrits à la main, joués par `outils/mutants.py` (voir son en-tête) :
+# chaque défaut injecté dans une brique doit faire échouer ses essais. Le
+# texte `avant` doit apparaître exactement une fois dans le fichier.
+
+# --- gres-crc32
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "const POLYNOMIAL: u32 = 0xEDB8_8320;"
+apres = "const POLYNOMIAL: u32 = 0xEDB8_8321;"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "Self(u32::MAX)"
+apres = "Self(0)"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "crc ^= u32::from(byte);"
+apres = "crc = u32::from(byte);"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "for _ in 0..8 {"
+apres = "for _ in 0..7 {"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "let mask = (crc & 1).wrapping_neg();"
+apres = "let mask = crc & 1;"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "crc = (crc >> 1) ^ (POLYNOMIAL & mask);"
+apres = "crc = (crc << 1) ^ (POLYNOMIAL & mask);"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "        !self.0\n"
+apres = "        self.0\n"
+
+[[mutant]]
+brique = "gres-crc32"
+fichier = "src/lib.rs"
+avant = "        self.0 = crc;\n"
+apres = ""
+
+# --- gres-gpt
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "sector_size == 512 || sector_size == 4096"
+apres = "sector_size == 512 || sector_size == 4096 || sector_size == 1024"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "    if !supported(sector_size) {\n        return Err(Error::SectorSize.into());"
+apres = "    if false {\n        return Err(Error::SectorSize.into());"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if disk_sectors < 2 {"
+apres = "if disk_sectors < 1 {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".and_then(|sectors| sectors.checked_mul(sector_size))"
+apres = ".and_then(|sectors| sectors.checked_mul(512))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "dev.read_sectors(header.entries_lba, entries)"
+apres = "dev.read_sectors(2, entries)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if sector.get(..8) != Some(b\"EFI PART\") || u32_at(sector, 8) != Some(REVISION) {"
+apres = "if sector.get(..8) != Some(b\"EFI PART\") {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if sector.get(..8) != Some(b\"EFI PART\") || u32_at(sector, 8) != Some(REVISION) {"
+apres = "if u32_at(sector, 8) != Some(REVISION) {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".filter(|size| (HEADER_BYTES..=sector_size).contains(size))"
+apres = ".filter(|size| (HEADER_BYTES..sector_size).contains(size))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".filter(|size| (HEADER_BYTES..=sector_size).contains(size))"
+apres = ".filter(|size| (91..=sector_size).contains(size))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "sum.update(&[0; 4]);"
+apres = "sum.update(&[0; 3]);"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "sum.update(sector.get(20..size).ok_or(Error::Header)?);"
+apres = "sum.update(sector.get(20..HEADER_BYTES).ok_or(Error::Header)?);"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if Some(sum.finish()) != u32_at(sector, 16) {"
+apres = "if false {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "(field(24)?, field(40)?, field(48)?, field(72)?)"
+apres = "(field(24)?, field(48)?, field(40)?, field(72)?)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "!(1..=MAX_ENTRIES).contains(&count)"
+apres = "!(0..=MAX_ENTRIES).contains(&count)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "!(1..=MAX_ENTRIES).contains(&count)"
+apres = "!(1..MAX_ENTRIES).contains(&count)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "matches!(entry_size, ENTRY_BYTES | 256 | ENTRY_BYTES_MAX)"
+apres = "matches!(entry_size, ENTRY_BYTES | ENTRY_BYTES_MAX)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "matches!(entry_size, ENTRY_BYTES | 256 | ENTRY_BYTES_MAX)"
+apres = "matches!(entry_size, ENTRY_BYTES | 256)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "matches!(entry_size, ENTRY_BYTES | 256 | ENTRY_BYTES_MAX)"
+apres = "matches!(entry_size, ENTRY_BYTES | 256 | ENTRY_BYTES_MAX | 1024)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "entries_crc: u32_at(sector, 88)"
+apres = "entries_crc: u32_at(sector, 84)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if own != 1\n"
+apres = "if own > 2\n"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "            || disk_sectors.checked_mul(sector_size as u64).is_none()\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "            || entries_lba < 2\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "entries_end.is_none_or(|end| end > first)"
+apres = "entries_end.is_some_and(|end| end > first)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "entries_end.is_none_or(|end| end > first)"
+apres = "entries_end.is_none_or(|end| end > first.saturating_add(1))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "            || first > last\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "|| last >= disk_sectors"
+apres = "|| last > disk_sectors"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "(self.count as usize).saturating_mul(self.entry_size)"
+apres = "(self.count as usize).saturating_mul(ENTRY_BYTES)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".div_ceil(self.sector_size as u64)"
+apres = "/ (self.sector_size as u64)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "let bytes = entries.get(..self.table_bytes()).ok_or(Error::Short)?;"
+apres = "let bytes = entries;"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if gres_crc32::crc32(bytes) != self.entries_crc {"
+apres = "if false {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".skip(rank.saturating_add(1))"
+apres = ".skip(rank)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".skip(rank.saturating_add(1))"
+apres = ".skip(rank.saturating_add(2))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if kind.0 == [0; 16] {"
+apres = "if false {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "first: u64_at(entry, 32)?,"
+apres = "first: u64_at(entry, 40)?,"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if found.is_some() {"
+apres = "if false {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if partition.kind == kind && partition.unique == unique {"
+apres = "if partition.kind == kind {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if partition.kind == kind && partition.unique == unique {"
+apres = "if partition.unique == unique {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "self.index = index.saturating_add(1);"
+apres = "self.index = index;"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "entry.get(56..ENTRY_BYTES)"
+apres = "entry.get(58..ENTRY_BYTES)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if count == 0 || end > self.sectors {"
+apres = "if end > self.sectors {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if count == 0 || end > self.sectors {"
+apres = "if count == 0 || end >= self.sectors {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "        self.first.checked_add(lba)\n"
+apres = "        Some(self.first.wrapping_add(lba))\n"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "    a0, a1, a2, a3, b0, b1, c0, c1, d0,"
+apres = "    a0, a1, a2, a3, b1, b0, c0, c1, d0,"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "let end = lba.checked_add(count)?;"
+apres = "let end = lba.wrapping_add(count);"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if count == 0 || end > self.sectors {"
+apres = "if count == 0 || end > self.sectors.saturating_add(1) {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "        self.first.checked_add(lba)\n"
+apres = "        Some(lba)\n"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".filter(|size| (HEADER_BYTES..=sector_size).contains(size))"
+apres = ".filter(|size| (0..=sector_size).contains(size))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".skip(rank.saturating_add(1))"
+apres = ".skip(usize::MAX)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "                if found.is_some() {\n                    return Err(Error::Ambiguous);\n                }\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "            self.extent(entry)?;\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "            self.extent(entry)?;\n"
+apres = "            let _ = self.extent(entry);\n"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = ".and_then(|span| span.within(&usable))"
+apres = ".and_then(Ok)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if span.overlaps(&other) {"
+apres = "if false {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "if span.overlaps(&other) {"
+apres = "if span.contains_span(&other) {"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "sectors: raw.span().ok()?.len(),"
+apres = "sectors: raw.span().ok()?.len() - 1,"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "unique: Guid(array_at(entry, 16).ok()?)"
+apres = "unique: Guid(array_at(entry, 0).ok()?)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "gres_secu::utf16_until_nul(&self.name)"
+apres = "&self.name"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "let usable = Span::inclusive(self.usable.0, self.usable.1)"
+apres = "let usable = Span::inclusive(self.usable.0, self.usable.1.saturating_add(1))"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "let usable = Span::inclusive(self.usable.0, self.usable.1)"
+apres = "let usable = Span::inclusive(self.usable.0.saturating_sub(1), self.usable.1)"
+
+[[mutant]]
+brique = "gres-gpt"
+fichier = "src/lib.rs"
+avant = "fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {\n    u32_le_at(bytes, at).ok()"
+apres = "fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {\n    gres_secu::u32_be_at(bytes, at).ok()"
+
+# --- gres-secu
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    match a.checked_add(b) {"
+apres = "    match Some(a.wrapping_add(b)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    match a.checked_mul(b) {"
+apres = "    match Some(a.wrapping_mul(b)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    match a.checked_sub(b) {"
+apres = "    match Some(a.wrapping_sub(b)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "if !align.is_power_of_two() || value & (align.wrapping_sub(1)) != 0 {"
+apres = "if value & (align.wrapping_sub(1)) != 0 {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "if !align.is_power_of_two() || value & (align.wrapping_sub(1)) != 0 {"
+apres = "if !align.is_power_of_two() {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        Some(raised) => Ok(raised & !mask),"
+apres = "        Some(raised) => Ok(raised),"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    match value.checked_add(mask) {"
+apres = "    match value.checked_add(mask.saturating_sub(1)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        Some(end) if end <= len => Ok(at..end),"
+apres = "        Some(end) => Ok(at..end),"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        Some(end) if end <= len => Ok(at..end),"
+apres = "        Some(end) if end < len => Ok(at..end),"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.remaining() == 0"
+apres = "        self.remaining() == 1"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        if self.bytes.get(range.clone()) != Some(expected) {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        if first > last {"
+apres = "        if first >= last {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        if first > last {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        match last.checked_add(1) {"
+apres = "        match Some(last.wrapping_add(1)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.end.saturating_sub(self.start)"
+apres = "        self.end.saturating_sub(self.start).saturating_add(1)"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.start >= self.end"
+apres = "        self.start > self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.start <= position && position < self.end"
+apres = "        self.start <= position && position <= self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.start <= position && position < self.end"
+apres = "        self.start < position && position < self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.start <= other.start && other.end <= self.end"
+apres = "        self.start <= other.start"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        self.start <= other.start && other.end <= self.end"
+apres = "        other.end <= self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end"
+apres = "self.start < other.end && other.start < self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end"
+apres = "!self.is_empty() && !other.is_empty() && self.start <= other.end && other.start < self.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end"
+apres = "!self.is_empty() && !other.is_empty() && self.start < other.end"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        if limit.contains_span(&self) {"
+apres = "        if true {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        let later = spans.get(i.saturating_add(1)..)?;"
+apres = "        let later = spans.get(i..)?;"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        Some((i, i.saturating_add(1).saturating_add(j)))"
+apres = "        Some((i, i.saturating_add(j)))"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    if !bytes.len().is_multiple_of(2) {"
+apres = "    if false {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        .position(|&unit| unit == 0)"
+apres = "        .position(|&unit| unit == 1)"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        .unwrap_or(units.len());"
+apres = "        .unwrap_or(0);"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    if len > max {"
+apres = "    if len > max.saturating_add(1) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());"
+apres = "    let len = bytes.len();"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        match self.left.checked_sub(n) {"
+apres = "        match Some(self.left.saturating_sub(n)) {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "                self.left = left;"
+apres = "                self.left = self.left;"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "        if self.level >= self.max {"
+apres = "        if self.level > self.max {"
+
+[[mutant]]
+brique = "gres-secu"
+fichier = "src/lib.rs"
+avant = "            level: self.level.saturating_add(1),"
+apres = "            level: self.level,"
+
+# --- gres-essai
+
+[[mutant]]
+brique = "gres-essai"
+fichier = "src/disk.rs"
+avant = ".is_some_and(|end| end <= self.blocks),"
+apres = ".is_some_and(|end| end <= self.blocks + 1),"
+
+[[mutant]]
+brique = "gres-essai"
+fichier = "src/disk.rs"
+avant = "if self.fail_call == Some(call) || touched {"
+apres = "if touched {"
+
+[[mutant]]
+brique = "gres-essai"
+fichier = "src/disk.rs"
+avant = "if self.fail_call == Some(call) || touched {"
+apres = "if self.fail_call == Some(call) {"
+
+[[mutant]]
+brique = "gres-essai"
+fichier = "src/disk.rs"
+avant = "        self.flushes += 1;"
+apres = ""
+
+# --- gres-banc
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/fat.rs"
+avant = "            if chain.len() > self.clusters {"
+apres = "            if false {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/fat.rs"
+avant = "        if cluster < 0xFFF8 && !chain.is_empty() {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/picture.rs"
+avant = "        if data.len() != len {"
+apres = "        if data.len() < len {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/picture.rs"
+avant = "        if x >= self.width || y >= self.height {"
+apres = "        if x > self.width || y >= self.height {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/picture.rs"
+avant = "        if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {"
+apres = "        if !(0..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/picture.rs"
+avant = "        if (self.width, self.height) != (other.width, other.height) {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/disk.rs"
+avant = "        if part.first < FIRST_USABLE || last > self.last_usable() {"
+apres = "        if last > self.last_usable() {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/disk.rs"
+avant = "        if part.first < FIRST_USABLE || last > self.last_usable() {"
+apres = "        if part.first < FIRST_USABLE {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/disk.rs"
+avant = "            .any(|p| part.first < p.first + p.sectors && p.first < part.first + part.sectors)"
+apres = "            .any(|p| part.first < p.first + p.sectors && p.first < part.first)"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/disk.rs"
+avant = "        if part.name.encode_utf16().count() > 36 {"
+apres = "        if part.name.encode_utf16().count() > 37 {"
+
+[[mutant]]
+brique = "gres-banc"
+fichier = "src/disk.rs"
+avant = "        if part.content.len() as u64 > part.sectors * SECTOR {"
+apres = "        if false {"

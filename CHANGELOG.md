@@ -1,5 +1,34 @@
 # Journal des versions de Grès
 
+## 0.4.0 — 2026-12-16 · « Une porte pour tous »
+
+- `outils/porte.py` : la porte de qualité commune aux dépôts Rust de
+  Silex, réglée par un `porte.toml` par dépôt — par brique, seule :
+  format, dépendances permises (préfixes, par chemin ; ni tierce, ni
+  `build.rs`), `#![forbid(unsafe_code)]` et `#![no_std]` (hors brique de
+  l'hôte), clippy `-D warnings` et construction sans `std` sans
+  fonctionnalité puis avec chacune isolément, essais, documentation,
+  fuzzing sous plafond d'espace d'adressage ; puis Miri un processus par
+  essai, chacun mesuré et tué au plafond (`miri_plafond`), avec une marge
+  de moitié exigée, les plus lents affichés, en tranches (`--tranche
+  i/n`). Une étape n'est verte qu'avec tous ses résultats : chaque essai
+  listé a un verdict, et un verdict vert exige un essai qui a tourné.
+- `outils/mutants.py` : les mutants écrits à la main d'un `mutants.toml`,
+  joués sur une copie des sources, sous plafond d'espace d'adressage et
+  délai ; échec sur un survivant, un mutant qui ne compile pas ou un texte
+  absent ou ambigu.
+- `outils/essai_outils.py` : onze essais des deux outils (configuration,
+  dépendances, en-têtes, tranches, verdicts, marge, liste de mutants),
+  joués par `check.sh` avant la porte.
+- Grès s'en sert lui-même : `check.sh` réduit à l'appel des outils,
+  `porte.toml` et `mutants.toml` (les 118 mutants, repris de
+  `scripts/mutants.py`, retiré) ; CI : porte par brique, Miri en trois
+  tranches, mutants par `outils/mutants.py`.
+- Options de `check.sh` en français : `--sans-miri`, `--miri-seul`,
+  `--tranche i/n`, `--mutants`.
+- README : la porte, les outils communs, et ce que Quartz, Onyx, Ardoise,
+  Jaspe, Basalte et Galet retireraient en les adoptant (lignes estimées).
+
 ## 0.3.0 — 2026-12-16 · « Un banc pour tous »
 
 - `gres-banc`, nouvelle brique de l'hôte (jamais embarquée) : le banc QEMU
