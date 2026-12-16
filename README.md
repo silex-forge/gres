@@ -12,8 +12,9 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.1.0** — la première brique, le lecteur de tables GPT, et la
-somme qu'il utilise.
+**État : 0.2.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+lecture sûre de données hostiles sur laquelle il repose, et les outils
+d'essai communs (jamais livrés).
 
 ## Principes
 
@@ -42,7 +43,9 @@ Décision de l'utilisateur, à tenir pour toute brique :
 | Brique | Rôle | Fonctionnalités |
 |---|---|---|
 | `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
-| `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. | aucune |
+| `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. Repose sur `gres-crc32` et `gres-secu`. | aucune |
+| `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
+| `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
 
 ### `gres-gpt`
 
@@ -98,7 +101,60 @@ en 4 096) et de `quartz-gpt` (tables fabriquées champ par champ), adaptés
 et joués pour les deux tailles de secteur ; les lectures surveillées par un
 disque d'essai qui panique à toute lecture hors de lui ; cinq campagnes de
 cas hostiles déterministes (`GRES_CASES=n` pour en jouer plus) ; Miri ; une
-liste de mutants sans survivant (`scripts/mutants.py`).
+liste de mutants sans survivant (`scripts/mutants.py`). Depuis 0.2.0, ses
+lectures de champs, ses intervalles et ses noms passent par `gres-secu`,
+ses essais par `gres-essai`.
+
+### `gres-secu`
+
+Ce que fait tout lecteur de format avant de croire un champ, écrit une
+fois. Rien n'y panique, quelle que soit l'entrée ; chaque refus est une
+`Error` typée (`Short`, `Overflow`, `OutOfRange`, `Misaligned`, `Mismatch`,
+`Utf16`, `Utf8`, `Limit`).
+
+- Décalages et tailles : `add`, `mul`, `sub`, `to_usize`, `aligned`,
+  `align_up` (débordement = `Overflow`) ; `slice(octets, position,
+  longueur)` sur 64 bits.
+- Lectures à une position : `array_at`, `u16_le_at` … `u64_be_at`.
+- Curseur : `Reader` (`u8`, `u16_le` … `u64_be`, `bytes`, `skip`, `sub`
+  pour une sous-tranche, `tag` pour une signature attendue), qui n'avance
+  pas sur un refus.
+- Intervalles : `Span` (`new`, `inclusive` comme les tables de partitions,
+  `contains`, `contains_span`, `overlaps`, `within`) et `first_overlap`
+  sur une liste, sans allocation.
+- Texte : `utf16_le`, `utf16_until_nul`, `utf16_to_utf8`, `utf8(octets,
+  max)`, tous bornés par le tampon de l'appelant.
+- Plafonds : `Budget` (entrées, octets, tours) et `Depth` (récursion).
+
+Pas de cryptographie, pas de comparaison à temps constant : c'est le rôle
+d'Onyx, seule couche cryptographique de Silex. Preuves : essais unitaires
+de chaque refus, trois campagnes de propriétés (contre un modèle naïf sur
+128 bits), Miri, mutants sans survivant, et une cible de fuzzing
+(`cargo run --release -p gres-secu --example fuzz -- <secondes>`, `0
+<graine>` rejoue un cas) jouée par la porte.
+
+### `gres-essai`
+
+Brique de l'hôte (`[package.metadata.gres] hote = true` : `std`, ni
+`#![no_std]` exigé ni construction sans `std`), à ne prendre qu'en
+`[dev-dependencies]`.
+
+- `Rng` (xorshift64*), `campaign(nom, n, cas)` : graine de chaque cas
+  affichée à l'échec, `GRES_GRAINE=g` rejoue ce seul cas, `GRES_CASES=n`
+  en joue plus ; sous Miri, `ceil(n / 200)` cas, 8 au plus.
+- `hostile` : valeurs absurdes (zéro, bords, puissances de deux,
+  `u64::MAX`…), troncature, bit retourné, champ remplacé par une valeur
+  absurde, fausse somme.
+- `disk::MemDisk` : disque en mémoire qui **panique** à toute demande hors
+  du disque ou qui n'est pas en blocs entiers, garde la liste des lectures
+  et des écritures, compte vidages et appels, tombe en panne au N-ième
+  appel (`fail_call`) ou sur un bloc (`fail_block`) avec une `Fault`
+  typée.
+- `assert_same_bytes` / `compare_bytes` : première différence, sa position
+  et son voisinage, plutôt que deux tableaux de plusieurs mégaoctets.
+
+`gres-gpt` s'en sert pour tous ses essais (son disque d'essai est un
+`MemDisk` vu comme un `SectorRead`).
 
 ## Ajouter une brique
 
@@ -107,7 +163,10 @@ liste de mutants sans survivant (`scripts/mutants.py`).
    et `[lints] workspace = true`.
 2. `src/lib.rs` commence par `#![no_std]` et `#![forbid(unsafe_code)]`
    (`check.sh` le vérifie). Pas d'`alloc` par défaut : une fonctionnalité
-   Cargo désactivée par défaut, si la brique en a vraiment besoin.
+   Cargo désactivée par défaut, si la brique en a vraiment besoin. Une
+   brique de l'hôte (outil d'essai ou de banc, jamais livrée) le dit par
+   `[package.metadata.gres] hote = true` : `std` permis, `forbid` gardé.
+   Lire les données hostiles avec `gres-secu`, essayer avec `gres-essai`.
 3. Dépendances : d'autres briques de Grès seulement, par
    `[workspace.dependencies]` (`check.sh` refuse tout le reste, et tout
    `build.rs`).
@@ -128,6 +187,10 @@ liste de mutants sans survivant (`scripts/mutants.py`).
 ./check.sh --miri-only          # Miri seul
 ./check.sh --mutants gres-gpt   # en plus, ses mutants
 ```
+
+La porte joue aussi la cible de fuzzing d'une brique qui en a une
+(`examples/fuzz.rs`, `FUZZ_SECONDS` secondes, 20 par défaut, espace
+d'adressage plafonné).
 
 Chaîne stable 1.96.0 (`rust-toolchain.toml`) ; Miri sur la chaîne nocturne
 figée `nightly-2026-12-06`. La CI joue la porte, Miri et les mutants brique
@@ -203,6 +266,45 @@ son écrivain le décide.
 - Lignes retirées, estimées : environ 730 (la crate `quartz-gpt` : 260
   lignes de code, 454 d'essais, son manifeste) et les 37 lignes de
   mutants ; quelques lignes changées à l'appel.
+
+### Ardoise → `gres-secu` et `gres-essai`
+
+- `gres-secu` : les lectures de champs à une position et les contrôles de
+  bornes écrits à la main dans `ardoise-format` et `ardoise-ext4` (lecture
+  d'un `u16`/`u32`/`u64` petit-boutiste à un décalage, addition et
+  multiplication vérifiées des positions de blocs, chevauchement
+  d'extents) peuvent passer par `array_at`, `u32_le_at`, `add`, `mul`,
+  `Span::overlaps`/`within` ; le décodage des noms par `utf8` et
+  `utf16_to_utf8`. À faire au fil des fichiers, sans changer de verdict :
+  les essais existants le prouvent. Estimation : 100 à 200 lignes
+  retirées, selon ce que l'écrivain choisit de reprendre.
+- `gres-essai` remplacerait : le `Rng` de `ardoise-fuzz/src/rng.rs` (52
+  lignes) et les copies de `Rng` dans `ardoise-proto/tests/wire.rs` et
+  `ardoise-ext4/tests/ext4.rs` (une trentaine de lignes chacune) par
+  `gres_essai::Rng` et `campaign` (graine affichée et rejouable) ; les
+  mutations simples de `ardoise-fuzz/src/mutate.rs` (bit retourné,
+  troncature, champ absurde) par `gres_essai::hostile`, les mutations
+  propres à ext4 restant à Ardoise ; `MemDevice` d'`ardoise-core`, dans
+  ses essais seulement, par `MemDisk` (qui refuse en plus toute demande
+  hors bornes et tombe en panne à la demande) — `MemDevice` reste s'il
+  sert hors des essais. Estimation : 150 à 250 lignes retirées.
+
+### Quartz → `gres-secu` et `gres-essai`
+
+- `gres-secu` : les lectures de champs des pilotes (`quartz-wire`,
+  descripteurs USB de `quartz-usb`, rapports de `quartz-hid`, files de
+  `quartz-virtio`) peuvent passer par `Reader` (curseur qui n'avance pas
+  sur un refus) et `u16_le_at`…, les longueurs annoncées par `slice` et
+  `Budget`, les descripteurs imbriqués par `Depth`. Estimation : 100 à 300
+  lignes retirées selon les pilotes repris.
+- `gres-essai` remplacerait la partie générique de `quartz-essai`
+  (509 lignes) : `XorShift` → `Rng`, `seeds`/`campaign`/`DEFAULT_CASES`
+  → `campaign` (même réduction sous Miri, graine rejouable par
+  `GRES_GRAINE`) ; la partie guidée (`Marks`, `Guided`, `guided`), propre
+  à Quartz, reste dans `quartz-essai` ou devient une brique de Grès si un
+  autre projet en a besoin. Les essais de `quartz-gpt` (campagnes
+  comprises) sont déjà repris par `gres-gpt` sur `gres-essai`.
+  Estimation : 150 lignes retirées de `quartz-essai`.
 
 ## Licence
 

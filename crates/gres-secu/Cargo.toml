@@ -1,0 +1,15 @@
+[package]
+name = "gres-secu"
+description = "Lecture sûre de données hostiles : curseur borné, lectures à une position, arithmétique de décalages vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur ; sans cryptographie (c'est Onyx)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+gres-essai.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "gres-essai"
+description = "Outils d'essai de Silex (dev-dependencies seulement, jamais livrés) : campagnes déterministes rejouables, données hostiles, faux disque qui refuse toute demande hors bornes et tombe en panne à la demande, comparaison d'images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Brique de l'hôte : elle tire `std`, la porte ne la construit pas pour la
+# cible sans `std` et n'y exige pas `#![no_std]`.
+[package.metadata.gres]
+hote = true
+
+[lints]
+workspace = true

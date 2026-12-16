@@ -3,10 +3,15 @@
 # `unsafe`, sans dépendance tierce ni vers un autre projet de Silex.
 [workspace]
 resolver = "3"
-members = ["crates/gres-crc32", "crates/gres-gpt"]
+members = [
+    "crates/gres-crc32",
+    "crates/gres-essai",
+    "crates/gres-gpt",
+    "crates/gres-secu",
+]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/silex-forge/gres"
@@ -16,6 +21,9 @@ publish = false
 # Les briques entre elles, par chemin : jamais rien d'autre.
 [workspace.dependencies]
 gres-crc32 = { path = "crates/gres-crc32" }
+gres-essai = { path = "crates/gres-essai" }
+gres-gpt = { path = "crates/gres-gpt" }
+gres-secu = { path = "crates/gres-secu" }
 
 # `unsafe_code` est refusé partout ; chaque brique le verrouille en plus par
 # `#![forbid(unsafe_code)]` dans sa source.
@@ -47,4 +55,10 @@ overflow-checks = true
 opt-level = 3
 
 [profile.dev.package.gres-gpt]
+opt-level = 3
+
+[profile.dev.package.gres-secu]
+opt-level = 3
+
+[profile.dev.package.gres-essai]
 opt-level = 3

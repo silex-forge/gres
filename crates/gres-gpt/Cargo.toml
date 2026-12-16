@@ -10,6 +10,10 @@ publish.workspace = true
 
 [dependencies]
 gres-crc32.workspace = true
+gres-secu.workspace = true
+
+[dev-dependencies]
+gres-essai.workspace = true
 
 [lints]
 workspace = true

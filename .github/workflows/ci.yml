@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gres-crc32, gres-gpt]
+        crate: [gres-crc32, gres-essai, gres-gpt, gres-secu]
     steps:
       - uses: actions/checkout@v4
       # Sans argument, rustup installe la chaîne de rust-toolchain.toml
@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gres-crc32, gres-gpt]
+        crate: [gres-crc32, gres-essai, gres-gpt, gres-secu]
     steps:
       - uses: actions/checkout@v4
       - name: Chaîne nocturne et Miri

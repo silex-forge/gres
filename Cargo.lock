@@ -4,11 +4,24 @@ version = 4
 
 [[package]]
 name = "gres-crc32"
-version = "0.1.0"
+version = "0.2.0"
+
+[[package]]
+name = "gres-essai"
+version = "0.2.0"
 
 [[package]]
 name = "gres-gpt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gres-crc32",
+ "gres-essai",
+ "gres-secu",
+]
+
+[[package]]
+name = "gres-secu"
+version = "0.2.0"
+dependencies = [
+ "gres-essai",
 ]

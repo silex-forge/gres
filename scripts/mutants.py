@@ -36,6 +36,8 @@ TIMEOUT_SECONDS = 600
 
 GPT = ("gres-gpt", "src/lib.rs")
 CRC = ("gres-crc32", "src/lib.rs")
+SECU = ("gres-secu", "src/lib.rs")
+ESSAI_DISK = ("gres-essai", "src/disk.rs")
 
 # (brique, fichier, texte d'origine, texte muté). Le texte d'origine doit
 # apparaître une seule fois dans le fichier.
@@ -84,9 +86,6 @@ MUTANTS = [
     (*GPT, "if gres_crc32::crc32(bytes) != self.entries_crc {", "if false {"),
     (*GPT, ".skip(rank.saturating_add(1))", ".skip(rank)"),
     (*GPT, ".skip(rank.saturating_add(1))", ".skip(rank.saturating_add(2))"),
-    (*GPT, "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {", "if raw.first < self.usable.0 || raw.last > self.usable.1 {"),
-    (*GPT, "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {", "if raw.first > raw.last || raw.first < self.usable.0.saturating_sub(1) || raw.last > self.usable.1 {"),
-    (*GPT, "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {", "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1.saturating_add(1) {"),
     (*GPT, "if kind.0 == [0; 16] {", "if false {"),
     (*GPT, "first: u64_at(entry, 32)?,", "first: u64_at(entry, 40)?,"),
     # --- gres-gpt : partitions
@@ -95,9 +94,6 @@ MUTANTS = [
     (*GPT, "if partition.kind == kind && partition.unique == unique {", "if partition.unique == unique {"),
     (*GPT, "self.index = index.saturating_add(1);", "self.index = index;"),
     (*GPT, "entry.get(56..ENTRY_BYTES)", "entry.get(58..ENTRY_BYTES)"),
-    (*GPT, "unique: Guid(bytes_at(entry, 16)?)", "unique: Guid(bytes_at(entry, 0)?)"),
-    (*GPT, "sectors: raw.last.saturating_sub(raw.first).saturating_add(1),", "sectors: raw.last.saturating_sub(raw.first),"),
-    (*GPT, ".unwrap_or(NAME_UNITS);", ".unwrap_or(0);"),
     (*GPT, "if count == 0 || end > self.sectors {", "if end > self.sectors {"),
     (*GPT, "if count == 0 || end > self.sectors {", "if count == 0 || end >= self.sectors {"),
     (*GPT, "        self.first.checked_add(lba)\n", "        Some(self.first.wrapping_add(lba))\n"),
@@ -108,14 +104,59 @@ MUTANTS = [
     (*GPT, ".filter(|size| (HEADER_BYTES..=sector_size).contains(size))", ".filter(|size| (0..=sector_size).contains(size))"),
     (*GPT, ".skip(rank.saturating_add(1))", ".skip(usize::MAX)"),
     (*GPT, "                if found.is_some() {\n                    return Err(Error::Ambiguous);\n                }\n", ""),
-    (*GPT, "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {", "if raw.first > raw.last || raw.last > self.usable.1 {"),
-    (*GPT, "if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {", "if raw.first > raw.last || raw.first < self.usable.0 {"),
-    (*GPT, "if start <= last && first <= end {", "if start < last && first <= end {"),
-    (*GPT, "if start <= last && first <= end {", "if start <= last && first < end {"),
-    (*GPT, "if start <= last && first <= end {", "if first <= end {"),
-    (*GPT, "if start <= last && first <= end {", "if start <= last {"),
     (*GPT, "            self.extent(entry)?;\n", ""),
     (*GPT, "            self.extent(entry)?;\n", "            let _ = self.extent(entry);\n"),
+    # gres-gpt s'appuie sur gres-secu : chaque appel est tenu par un essai.
+    (*GPT, ".and_then(|span| span.within(&usable))", ".and_then(Ok)"),
+    (*GPT, "if span.overlaps(&other) {", "if false {"),
+    (*GPT, "if span.overlaps(&other) {", "if span.contains_span(&other) {"),
+    (*GPT, "sectors: raw.span().ok()?.len(),", "sectors: raw.span().ok()?.len() - 1,"),
+    (*GPT, "unique: Guid(array_at(entry, 16).ok()?)", "unique: Guid(array_at(entry, 0).ok()?)"),
+    (*GPT, "gres_secu::utf16_until_nul(&self.name)", "&self.name"),
+    (*GPT, "let usable = Span::inclusive(self.usable.0, self.usable.1)", "let usable = Span::inclusive(self.usable.0, self.usable.1.saturating_add(1))"),
+    (*GPT, "let usable = Span::inclusive(self.usable.0, self.usable.1)", "let usable = Span::inclusive(self.usable.0.saturating_sub(1), self.usable.1)"),
+    (*GPT, "fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {\n    u32_le_at(bytes, at).ok()", "fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {\n    gres_secu::u32_be_at(bytes, at).ok()"),
+    # gres-secu
+    (*SECU, "    match a.checked_add(b) {", "    match Some(a.wrapping_add(b)) {"),
+    (*SECU, "    match a.checked_mul(b) {", "    match Some(a.wrapping_mul(b)) {"),
+    (*SECU, "    match a.checked_sub(b) {", "    match Some(a.wrapping_sub(b)) {"),
+    (*SECU, "if !align.is_power_of_two() || value & (align.wrapping_sub(1)) != 0 {", "if value & (align.wrapping_sub(1)) != 0 {"),
+    (*SECU, "if !align.is_power_of_two() || value & (align.wrapping_sub(1)) != 0 {", "if !align.is_power_of_two() {"),
+    (*SECU, "        Some(raised) => Ok(raised & !mask),", "        Some(raised) => Ok(raised),"),
+    (*SECU, "    match value.checked_add(mask) {", "    match value.checked_add(mask.saturating_sub(1)) {"),
+    (*SECU, "        Some(end) if end <= len => Ok(at..end),", "        Some(end) => Ok(at..end),"),
+    (*SECU, "        Some(end) if end <= len => Ok(at..end),", "        Some(end) if end < len => Ok(at..end),"),
+    (*SECU, "        self.remaining() == 0", "        self.remaining() == 1"),
+    (*SECU, "        if self.bytes.get(range.clone()) != Some(expected) {", "        if false {"),
+    (*SECU, "        if first > last {", "        if first >= last {"),
+    (*SECU, "        if first > last {", "        if false {"),
+    (*SECU, "        match last.checked_add(1) {", "        match Some(last.wrapping_add(1)) {"),
+    (*SECU, "        self.end.saturating_sub(self.start)", "        self.end.saturating_sub(self.start).saturating_add(1)"),
+    (*SECU, "        self.start >= self.end", "        self.start > self.end"),
+    (*SECU, "        self.start <= position && position < self.end", "        self.start <= position && position <= self.end"),
+    (*SECU, "        self.start <= position && position < self.end", "        self.start < position && position < self.end"),
+    (*SECU, "        self.start <= other.start && other.end <= self.end", "        self.start <= other.start"),
+    (*SECU, "        self.start <= other.start && other.end <= self.end", "        other.end <= self.end"),
+    (*SECU, "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end", "self.start < other.end && other.start < self.end"),
+    (*SECU, "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end", "!self.is_empty() && !other.is_empty() && self.start <= other.end && other.start < self.end"),
+    (*SECU, "!self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end", "!self.is_empty() && !other.is_empty() && self.start < other.end"),
+    (*SECU, "        if limit.contains_span(&self) {", "        if true {"),
+    (*SECU, "        let later = spans.get(i.saturating_add(1)..)?;", "        let later = spans.get(i..)?;"),
+    (*SECU, "        Some((i, i.saturating_add(1).saturating_add(j)))", "        Some((i, i.saturating_add(j)))"),
+    (*SECU, "    if !bytes.len().is_multiple_of(2) {", "    if false {"),
+    (*SECU, "        .position(|&unit| unit == 0)", "        .position(|&unit| unit == 1)"),
+    (*SECU, "        .unwrap_or(units.len());", "        .unwrap_or(0);"),
+    (*SECU, "    if len > max {", "    if len > max.saturating_add(1) {"),
+    (*SECU, "    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());", "    let len = bytes.len();"),
+    (*SECU, "        match self.left.checked_sub(n) {", "        match Some(self.left.saturating_sub(n)) {"),
+    (*SECU, "                self.left = left;", "                self.left = self.left;"),
+    (*SECU, "        if self.level >= self.max {", "        if self.level > self.max {"),
+    (*SECU, "            level: self.level.saturating_add(1),", "            level: self.level,"),
+    # gres-essai : le faux disque doit refuser, tomber en panne et compter.
+    (*ESSAI_DISK, ".is_some_and(|end| end <= self.blocks),", ".is_some_and(|end| end <= self.blocks + 1),"),
+    (*ESSAI_DISK, "if self.fail_call == Some(call) || touched {", "if touched {"),
+    (*ESSAI_DISK, "if self.fail_call == Some(call) || touched {", "if self.fail_call == Some(call) {"),
+    (*ESSAI_DISK, "        self.flushes += 1;", ""),
 ]
 
 

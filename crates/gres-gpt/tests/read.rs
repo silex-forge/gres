@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::{DISK, Disk, Failed, Image, KIND, SECTOR_SIZES, UNIQUE, sound};
+use common::{DISK, Disk, Fault, Image, KIND, SECTOR_SIZES, UNIQUE, sound};
 use gres_gpt::{Error, ReadError, TABLE_BYTES_MAX, read};
 
 #[test]
@@ -77,19 +77,28 @@ fn a_failing_disk_is_reported_with_its_own_error() {
     for size in SECTOR_SIZES {
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         let mut disk = sound(size).disk();
-        disk.fail_at = Some(1);
+        disk.fail_block = Some(1);
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
-            Some(ReadError::Device(Failed(1)))
+            Some(ReadError::Device(Fault { call: 0, block: 1 }))
         );
         // Le dernier secteur des entrées.
         let mut disk = sound(size).disk();
         let last = 2 + 16384 / size as u64 - 1;
-        disk.fail_at = Some(last);
+        disk.fail_block = Some(last);
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
-            Some(ReadError::Device(Failed(last)))
+            Some(ReadError::Device(Fault { call: 1, block: 2 }))
         );
+        // La deuxième demande, quelle qu'elle soit, échoue : c'est celle
+        // des entrées.
+        let mut disk = sound(size).disk();
+        disk.fail_call = Some(1);
+        assert_eq!(
+            read(&mut disk, &mut buffer).err(),
+            Some(ReadError::Device(Fault { call: 1, block: 2 }))
+        );
+        assert_eq!(disk.calls, 2);
     }
 }
 
@@ -108,7 +117,7 @@ fn a_disk_too_small_for_a_table_is_not_read() {
         // Deux secteurs : l'en-tête se lit, la table ne tient pas.
         let image = sound(size);
         let mut disk = Disk::new(size, 2);
-        disk.write(1, &image.header);
+        disk.put(1, &image.header);
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
@@ -122,7 +131,7 @@ fn a_disk_too_small_for_a_table_is_not_read() {
 fn a_disk_that_lies_about_its_sector_size_is_refused() {
     for size in [0usize, 1, 256, 520, 1024, 2048, 8192, usize::MAX] {
         let mut disk = Disk::new(size.max(1), DISK);
-        disk.sector_size = size;
+        disk.block_size = size;
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
@@ -138,7 +147,7 @@ fn a_disk_that_says_it_is_shorter_than_its_table_is_refused() {
     for size in SECTOR_SIZES {
         let image = sound(size);
         let mut disk = image.disk();
-        disk.sectors = image.last_usable();
+        disk.blocks = image.last_usable();
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
@@ -149,7 +158,7 @@ fn a_disk_that_says_it_is_shorter_than_its_table_is_refused() {
 
 #[test]
 fn a_table_error_converts_into_a_read_error() {
-    let error: ReadError<Failed> = Error::Overlap.into();
+    let error: ReadError<Fault> = Error::Overlap.into();
     assert_eq!(error, ReadError::Gpt(Error::Overlap));
 }
 
@@ -163,8 +172,8 @@ fn the_entries_are_read_where_the_header_says() {
         image.header[40..48].copy_from_slice(&after.to_le_bytes());
         image.seal();
         let mut disk = Disk::new(size, DISK);
-        disk.write(1, &image.header);
-        disk.write(40, &image.entries);
+        disk.put(1, &image.header);
+        disk.put(40, &image.entries);
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         let table = read(&mut disk, &mut buffer).unwrap();
         assert_eq!(table.header().entries_lba(), 40);

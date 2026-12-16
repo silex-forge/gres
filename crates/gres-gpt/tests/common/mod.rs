@@ -1,12 +1,16 @@
 //! Outils communs des essais : disque en mémoire qui surveille ses
-//! lectures, table GPT fabriquée champ par champ, campagnes déterministes.
+//! lectures (celui de `gres-essai`), table GPT fabriquée champ par champ,
+//! campagnes déterministes (celles de `gres-essai`).
 
 // Chaque fichier d'essai ne prend pas tout.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 
 use gres_crc32::crc32;
+pub use gres_essai::disk::{Fault, MemDisk};
+#[allow(unused_imports)]
+pub use gres_essai::{Rng, campaign};
 use gres_gpt::{Error, Guid, Partition, ReadError, SectorRead, TABLE_BYTES_MAX, read};
 
 /// Le type « Silex — essai » et l'identifiant de la partition d'essai
@@ -35,90 +39,50 @@ pub fn other(rank: u8) -> Guid {
     Guid([rank; 16])
 }
 
-/// Le périphérique a échoué (au secteur dit).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Failed(pub u64);
-
-/// Disque en mémoire : les secteurs écrits, des zéros ailleurs. Il
-/// **refuse** toute lecture hors du disque annoncé (l'essai panique) et
-/// garde la liste des lectures.
-pub struct Disk {
-    pub sector_size: usize,
-    pub sectors: u64,
-    pub content: BTreeMap<u64, Vec<u8>>,
-    pub fail_at: Option<u64>,
-    pub reads: Vec<(u64, usize)>,
-}
+/// Le disque d'essai de `gres-essai` (refuse toute lecture hors du disque,
+/// compte les lectures, tombe en panne à la demande), vu comme un
+/// [`SectorRead`]. Un nouveau type : la règle des implémentations
+/// orphelines interdit d'implémenter le trait de `gres-gpt` sur le type de
+/// `gres-essai` hors de l'une des deux.
+pub struct Disk(pub MemDisk);
 
 impl Disk {
     pub fn new(sector_size: usize, sectors: u64) -> Self {
-        Self {
-            sector_size,
-            sectors,
-            content: BTreeMap::new(),
-            fail_at: None,
-            reads: Vec::new(),
-        }
+        Self(MemDisk::new(sector_size, sectors))
     }
 
     /// Une image brute (fichier fait par un outil), découpée en secteurs.
     pub fn from_image(image: &[u8], sector_size: usize) -> Self {
-        let mut disk = Self::new(sector_size, (image.len() / sector_size) as u64);
-        disk.write(0, image);
-        disk
+        Self(MemDisk::from_image(image, sector_size))
     }
+}
 
-    /// Écrit `bytes` à partir du secteur `lba`, complété de zéros.
-    pub fn write(&mut self, lba: u64, bytes: &[u8]) {
-        for (i, chunk) in bytes.chunks(self.sector_size).enumerate() {
-            let mut sector = vec![0u8; self.sector_size];
-            sector[..chunk.len()].copy_from_slice(chunk);
-            if sector.iter().any(|&b| b != 0) {
-                self.content.insert(lba + i as u64, sector);
-            } else {
-                self.content.remove(&(lba + i as u64));
-            }
-        }
+impl Deref for Disk {
+    type Target = MemDisk;
+    fn deref(&self) -> &MemDisk {
+        &self.0
+    }
+}
+
+impl DerefMut for Disk {
+    fn deref_mut(&mut self) -> &mut MemDisk {
+        &mut self.0
     }
 }
 
 impl SectorRead for Disk {
-    type Error = Failed;
+    type Error = Fault;
 
     fn sector_size(&self) -> usize {
-        self.sector_size
+        self.block_size
     }
 
     fn sector_count(&self) -> u64 {
-        self.sectors
+        self.blocks
     }
 
-    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Failed> {
-        assert!(
-            !buf.is_empty() && buf.len().is_multiple_of(self.sector_size),
-            "lecture de {} octets, pas des secteurs entiers",
-            buf.len()
-        );
-        let count = (buf.len() / self.sector_size) as u64;
-        assert!(
-            lba.checked_add(count)
-                .is_some_and(|end| end <= self.sectors),
-            "lecture hors du disque : {count} secteurs au secteur {lba}, disque de {}",
-            self.sectors
-        );
-        self.reads.push((lba, buf.len()));
-        if let Some(bad) = self.fail_at
-            && (lba..lba + count).contains(&bad)
-        {
-            return Err(Failed(bad));
-        }
-        for (i, sector) in buf.chunks_mut(self.sector_size).enumerate() {
-            match self.content.get(&(lba + i as u64)) {
-                Some(data) => sector.copy_from_slice(data),
-                None => sector.fill(0),
-            }
-        }
-        Ok(())
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Fault> {
+        self.0.read(lba, buf)
     }
 }
 
@@ -226,8 +190,8 @@ impl Image {
 
     pub fn disk(&self) -> Disk {
         let mut disk = Disk::new(self.sector_size, self.sectors);
-        disk.write(1, &self.header);
-        disk.write(2, &self.entries);
+        disk.put(1, &self.header);
+        disk.put(2, &self.entries);
         disk
     }
 
@@ -259,66 +223,4 @@ pub fn sound(sector_size: usize) -> Image {
     image.put(1, KIND, UNIQUE, 4096, 8191);
     image.put(2, LINUX, other(2), 8192, 12287);
     image
-}
-
-/// Générateur déterministe (xorshift64*).
-pub struct Rng(u64);
-
-impl Rng {
-    pub fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-
-    pub fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// Un nombre dans `0..bound` (`bound` > 0).
-    pub fn below(&mut self, bound: u64) -> u64 {
-        self.next_u64() % bound
-    }
-
-    pub fn index(&mut self, bound: usize) -> usize {
-        self.below(bound as u64) as usize
-    }
-
-    /// Vrai `n` fois sur `d`.
-    pub fn chance(&mut self, n: u64, d: u64) -> bool {
-        self.below(d) < n
-    }
-
-    pub fn byte(&mut self) -> u8 {
-        self.next_u64() as u8
-    }
-
-    pub fn fill(&mut self, bytes: &mut [u8]) {
-        for byte in bytes {
-            *byte = self.byte();
-        }
-    }
-}
-
-/// Joue `cases` cas (bien moins sous Miri ; `GRES_CASES` pour en jouer
-/// plus) ; un cas qui échoue dit sa graine.
-pub fn campaign(name: &str, cases: u64, mut case: impl FnMut(&mut Rng)) {
-    let cases = if cfg!(miri) {
-        cases.div_ceil(200).min(8)
-    } else {
-        std::env::var("GRES_CASES")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(cases)
-    };
-    for seed in 0..cases {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            case(&mut Rng::new(seed));
-        }));
-        if let Err(cause) = result {
-            eprintln!("campagne {name} : échec au cas de graine {seed}");
-            std::panic::resume_unwind(cause);
-        }
-    }
 }

@@ -149,7 +149,7 @@ fn fuzz_whatever_the_header_nothing_is_read_off_the_disk() {
             DISK
         };
         let mut disk = image.disk();
-        disk.sectors = disk_sectors;
+        disk.blocks = disk_sectors;
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         // Le disque d'essai panique à toute lecture hors de lui.
         let verdict = read(&mut disk, &mut buffer);
@@ -253,13 +253,20 @@ fn a_device_error_is_never_mistaken_for_a_table() {
         let size = sector_size(rng);
         let mut disk = sound(size).disk();
         let bad = rng.below(2 + 16384 / size as u64);
-        disk.fail_at = Some(bad);
+        disk.fail_block = Some(bad);
         let mut buffer = vec![0u8; TABLE_BYTES_MAX];
         let verdict = read(&mut disk, &mut buffer);
         if bad == 0 {
             assert!(verdict.is_ok());
         } else {
-            assert_eq!(verdict.err(), Some(ReadError::Device(common::Failed(bad))));
+            // L'en-tête au premier appel, les entrées (dès le secteur 2)
+            // au second.
+            let fault = if bad == 1 {
+                common::Fault { call: 0, block: 1 }
+            } else {
+                common::Fault { call: 1, block: 2 }
+            };
+            assert_eq!(verdict.err(), Some(ReadError::Device(fault)));
         }
     });
 }

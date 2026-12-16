@@ -10,8 +10,11 @@
 # `#![no_std]` et `#![forbid(unsafe_code)]` en tête, puis, sans
 # fonctionnalité et avec chaque fonctionnalité isolément : clippy
 # `-D warnings` et construction pour `x86_64-unknown-none` ; enfin essais,
-# documentation et Miri (MIRI_SECONDS secondes au plus par brique, 900 par
-# défaut).
+# documentation, fuzzing (`examples/fuzz.rs`, FUZZ_SECONDS secondes, 20 par
+# défaut) et Miri (MIRI_SECONDS secondes au plus par brique, 900 par
+# défaut). Une brique de l'hôte (`[package.metadata.gres] hote = true` :
+# outils d'essai, banc) tire `std` : ni `#![no_std]` exigé, ni construction
+# pour la cible sans `std`.
 # REQUIRE_MIRI=1 : échec si la chaîne de Miri manque (au lieu de sauter).
 # Sur une machine partagée, lancer dans un cgroup à mémoire plafonnée.
 set -euo pipefail
@@ -51,7 +54,9 @@ if what == "names":
     print("\n".join(sorted(p["name"] for p in packages)))
     sys.exit(0)
 package = next(p for p in packages if p["name"] == name)
-if what == "features":
+if what == "host":
+    print("1" if (package.get("metadata") or {}).get("gres", {}).get("hote") else "0")
+elif what == "features":
     print("\n".join(sorted(f for f in package["features"] if f != "default")))
 elif what == "foreign":
     # Toute dépendance (normale, d essai, de construction) doit être une
@@ -71,7 +76,8 @@ if ((${#crates[@]} == 0)); then
 fi
 
 check_crate() {
-    local crate="$1" dir="crates/$1" foreign feature
+    local crate="$1" dir="crates/$1" foreign feature host attributes
+    host="$(describe host "$crate")"
     step "$crate : format"
     cargo fmt -p "$crate" -- --check
 
@@ -81,7 +87,9 @@ check_crate() {
         echo "$crate dépend de ce qui n'est pas une brique de Grès : $foreign" >&2
         return 1
     fi
-    for attribute in '#![no_std]' '#![forbid(unsafe_code)]'; do
+    attributes=('#![forbid(unsafe_code)]')
+    ((host)) || attributes+=('#![no_std]')
+    for attribute in "${attributes[@]}"; do
         if ! grep -qxF "$attribute" "$dir/src/lib.rs"; then
             echo "$crate : $attribute manque en tête de src/lib.rs" >&2
             return 1
@@ -94,9 +102,14 @@ check_crate() {
     for feature in "${features[@]}"; do
         flags=(--no-default-features)
         [[ -n "$feature" ]] && flags+=(--features "$feature")
-        step "$crate ${feature:-(sans fonctionnalité)} : clippy, construction no_std"
-        cargo clippy -p "$crate" --all-targets "${flags[@]}" -- -D warnings
-        cargo build --quiet -p "$crate" --target x86_64-unknown-none "${flags[@]}"
+        if ((host)); then
+            step "$crate ${feature:-(sans fonctionnalité)} : clippy (brique de l'hôte)"
+            cargo clippy -p "$crate" --all-targets "${flags[@]}" -- -D warnings
+        else
+            step "$crate ${feature:-(sans fonctionnalité)} : clippy, construction no_std"
+            cargo clippy -p "$crate" --all-targets "${flags[@]}" -- -D warnings
+            cargo build --quiet -p "$crate" --target x86_64-unknown-none "${flags[@]}"
+        fi
     done
 
     step "$crate : essais"
@@ -104,6 +117,17 @@ check_crate() {
 
     step "$crate : documentation (avertissements refusés)"
     RUSTDOCFLAGS="-D warnings" cargo doc --quiet -p "$crate" --all-features --no-deps
+
+    if [[ -f "$dir/examples/fuzz.rs" ]] && ((${FUZZ_SECONDS:-20} > 0)); then
+        step "$crate : fuzzing (${FUZZ_SECONDS:-20} s)"
+        cargo build --quiet --release -p "$crate" --example fuzz
+        # Espace d'adressage plafonné : une boucle qui alloue échoue vite.
+        (
+            ulimit -v 2097152
+            timeout "$((${FUZZ_SECONDS:-20} + 120))" \
+                "target/release/examples/fuzz" "${FUZZ_SECONDS:-20}"
+        )
+    fi
 }
 
 miri_crate() {

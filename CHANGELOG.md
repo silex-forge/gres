@@ -1,5 +1,38 @@
 # Journal des versions de Grès
 
+## 0.2.0 — 2026-12-16 · « Lire sans croire, essayer sans tricher »
+
+- `gres-secu`, nouvelle brique `no_std`, sans allocation, sans `unsafe` :
+  lecture sûre de données hostiles — arithmétique de décalages et de
+  tailles vérifiée (`add`, `mul`, `sub`, `to_usize`), alignement
+  (`aligned`, `align_up`), tranche à une position de 64 bits (`slice`),
+  lectures petit- et gros-boutistes à une position (`array_at`,
+  `u16_le_at` … `u64_be_at`), curseur borné `Reader` qui n'avance pas sur
+  un refus (`sub`, `skip`, `tag`…), intervalles `Span` (`inclusive`,
+  `overlaps`, `within`…) et `first_overlap`, UTF-16 et UTF-8 bornés,
+  plafonds `Budget` et `Depth` ; erreurs typées, aucune panique sur
+  entrée. Aucune cryptographie ni comparaison à temps constant : c'est
+  Onyx.
+- Preuves de `gres-secu` : essais de chaque refus, trois campagnes de
+  propriétés contre un modèle sur 128 bits, Miri, 35 mutants tous tués,
+  cible de fuzzing (`examples/fuzz.rs`) jouée par la porte.
+- `gres-essai`, nouvelle brique de l'hôte (essais seulement, jamais
+  livrée) : `Rng` et `campaign` à graine affichée et rejouable
+  (`GRES_GRAINE`, `GRES_CASES`), réduites sous Miri ; données hostiles
+  (`hostile`) ; faux disque `MemDisk` qui panique à toute demande hors
+  bornes, compte lectures, écritures, vidages et appels, et tombe en panne
+  au N-ième appel ou sur un bloc ; comparaison d'images octet par octet.
+- `gres-gpt` repose sur `gres-secu` (champs, intervalles et chevauchements,
+  noms) et ses essais sur `gres-essai` (disque d'essai, campagnes) ;
+  verdicts inchangés, un essai de plus pour la panne au N-ième appel.
+- Porte : `check.sh` reconnaît les briques de l'hôte
+  (`[package.metadata.gres] hote = true` : ni `#![no_std]` exigé ni
+  construction sans `std`) et joue le fuzzing ; CI sur les quatre
+  briques ; mutants : 107 (gres-crc32, gres-gpt, gres-secu, gres-essai).
+- README : briques, `gres-secu` et `gres-essai`, migration d'Ardoise et de
+  Quartz vers elles (essais et outils qu'elles remplacent, lignes
+  estimées).
+
 ## 0.1.0 — 2026-12-16 · « Le lecteur de partitions unique »
 
 - Dépôt neuf : la boîte des petites briques partagées de Silex. Principes

@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::{DISK, Disk, Failed, Image, KIND, LINUX, SECTOR_SIZES, UNIQUE, campaign, other};
+use common::{DISK, Disk, Fault, Image, KIND, LINUX, SECTOR_SIZES, UNIQUE, campaign, other};
 use gres_gpt::{Error, Guid, Header, ReadError, read};
 
 /// Table de quatre entrées : la partition d'essai entre deux voisines.
@@ -92,11 +92,11 @@ fn every_refusal_is_reached() {
         );
         // Le disque qui échoue.
         let mut disk = good.disk();
-        disk.fail_at = Some(2);
+        disk.fail_block = Some(2);
         let mut buffer = vec![0u8; size];
         assert_eq!(
             read(&mut disk, &mut buffer).err(),
-            Some(ReadError::Device(Failed(2)))
+            Some(ReadError::Device(Fault { call: 1, block: 2 }))
         );
         // Un disque d'un secteur n'est pas lu.
         let mut disk = Disk::new(size, 1);

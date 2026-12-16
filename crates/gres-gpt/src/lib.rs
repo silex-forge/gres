@@ -34,6 +34,7 @@ use core::iter::FusedIterator;
 use core::slice::ChunksExact;
 
 use gres_crc32::Crc32;
+use gres_secu::{Span, array_at, u32_le_at, u64_le_at};
 
 /// Entrées d'une table, au plus (ce que posent les outils courants).
 pub const MAX_ENTRIES: u32 = 128;
@@ -186,16 +187,13 @@ fn supported(sector_size: usize) -> bool {
     sector_size == 512 || sector_size == 4096
 }
 
-fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
-    bytes.get(at..at.checked_add(N)?)?.try_into().ok()
-}
-
+/// Champ de l'en-tête ; un champ hors du secteur est un en-tête faux.
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    bytes_at(bytes, at).map(u32::from_le_bytes)
+    u32_le_at(bytes, at).ok()
 }
 
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    bytes_at(bytes, at).map(u64::from_le_bytes)
+    u64_le_at(bytes, at).ok()
 }
 
 /// Ce que l'en-tête dit, vérifié contre la taille du disque.
@@ -328,15 +326,15 @@ impl Header {
         }
         // Puis les paires : aucune entrée ne touche une de celles qui la
         // suivent, toute paire est ainsi comparée une fois.
-        let extents = bytes
+        let spans = bytes
             .chunks_exact(self.entry_size)
-            .map(|entry| Raw::parse(entry).map(|raw| (raw.first, raw.last)));
-        for (rank, extent) in extents.clone().enumerate() {
-            let Some((first, last)) = extent else {
+            .map(|entry| Raw::parse(entry).and_then(|raw| raw.span().ok()));
+        for (rank, span) in spans.clone().enumerate() {
+            let Some(span) = span else {
                 continue;
             };
-            for (start, end) in extents.clone().skip(rank.saturating_add(1)).flatten() {
-                if start <= last && first <= end {
+            for other in spans.clone().skip(rank.saturating_add(1)).flatten() {
+                if span.overlaps(&other) {
                     return Err(Error::Overlap);
                 }
             }
@@ -347,16 +345,19 @@ impl Header {
         })
     }
 
-    /// Premier et dernier secteurs de `entry` ; `None` si elle est vide
-    /// (type nul).
-    fn extent(&self, entry: &[u8]) -> Result<Option<(u64, u64)>, Error> {
+    /// Les secteurs de `entry`, à l'endroit et dans la zone utilisable ;
+    /// `None` si elle est vide (type nul).
+    fn extent(&self, entry: &[u8]) -> Result<Option<Span>, Error> {
         let Some(raw) = Raw::parse(entry) else {
             return Ok(None);
         };
-        if raw.first > raw.last || raw.first < self.usable.0 || raw.last > self.usable.1 {
-            return Err(Error::Entry);
-        }
-        Ok(Some((raw.first, raw.last)))
+        // L'en-tête vérifié garantit `usable.0` ≤ `usable.1` < disque.
+        let usable = Span::inclusive(self.usable.0, self.usable.1).map_err(|_| Error::Entry)?;
+        let span = raw
+            .span()
+            .and_then(|span| span.within(&usable))
+            .map_err(|_| Error::Entry)?;
+        Ok(Some(span))
     }
 }
 
@@ -370,7 +371,7 @@ struct Raw {
 impl Raw {
     /// `None` si l'entrée est vide (type nul) ou trop courte.
     fn parse(entry: &[u8]) -> Option<Self> {
-        let kind = Guid(bytes_at(entry, 0)?);
+        let kind = Guid(array_at(entry, 0).ok()?);
         if kind.0 == [0; 16] {
             return None;
         }
@@ -379,6 +380,11 @@ impl Raw {
             first: u64_at(entry, 32)?,
             last: u64_at(entry, 40)?,
         })
+    }
+
+    /// Ses secteurs : à l'endroit, la fin calculée sans débordement.
+    fn span(&self) -> Result<Span, gres_secu::Error> {
+        Span::inclusive(self.first, self.last)
     }
 }
 
@@ -483,10 +489,10 @@ impl Partition {
         Some(Self {
             index,
             kind: raw.kind,
-            unique: Guid(bytes_at(entry, 16)?),
+            unique: Guid(array_at(entry, 16).ok()?),
             first: raw.first,
             // Vérifiée : `first` ≤ `last` < taille du disque.
-            sectors: raw.last.saturating_sub(raw.first).saturating_add(1),
+            sectors: raw.span().ok()?.len(),
             name,
         })
     }
@@ -496,12 +502,7 @@ impl Partition {
     /// `char::decode_utf16` le dira).
     #[must_use]
     pub fn name(&self) -> &[u16] {
-        let len = self
-            .name
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(NAME_UNITS);
-        self.name.get(..len).unwrap_or(&self.name)
+        gres_secu::utf16_until_nul(&self.name)
     }
 
     /// Le secteur du disque où commencent `count` secteurs pris à `lba`
