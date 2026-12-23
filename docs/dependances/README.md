@@ -14,14 +14,14 @@ par l'outil sur une copie des `Cargo.toml`, `Cargo.lock` et `*.rev` du dépôt :
 | Tourmaline | [migration-tourmaline.md](migration-tourmaline.md) | rien ; 1 entrée |
 | Jaspe | [migration-jaspe.md](migration-jaspe.md) | rien ; 2 copies + la révision de `google/fonts` à établir |
 | Galet | [migration-galet.md](migration-galet.md) | rien ; 2 entrées |
-| Assemblage | [migration-assemblage.md](migration-assemblage.md) | `systeme/epinglage.toml` remplacé ; 7 entrées |
+| Assemblage | [migration-assemblage.md](migration-assemblage.md) | `systeme/epinglage.toml` remplacé ; 7 frères + `gres` (deux crates de `xtask`, tag → SHA) ; 8 entrées |
 
 Basalte, Onyx et Grès n'ont aucune dépendance git ni fichier `*.rev` : pas de
 manifeste (un manifeste sans dépendance est refusé, il cacherait un oubli).
 
-## Le relevé, en bref (2026-12-23)
+## Le relevé, en bref (2026-12-23, relu le même jour contre les têtes publiées)
 
-- Quatre dépôts épinglent Grès **par étiquette seule** (`tag = "v0.4.1"`) : forme refusée par
+- Quatre dépôts (Pyrite, Quartz, Ardoise et l'assemblage, par `xtask`) épinglent Grès **par étiquette seule** (`tag = "v0.4.1"`) : forme refusée par
   `verifier`, remplacée par `rev = "<sha>"` (le verrou garde déjà le SHA).
 - Six fichiers `*.rev` (SHA complets) ne sont lus que par des scripts, jamais recoupés avec
   un `Cargo.toml` : le manifeste les déclare dans `chemins` et `verifier` les compare.

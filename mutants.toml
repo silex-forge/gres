@@ -805,3 +805,9 @@ brique = "gres-dependances"
 fichier = "src/cli.rs"
 avant = "    if options.simuler {"
 apres = "    if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/verify.rs"
+avant = "    if distinct.len() > 1 {"
+apres = "    if false {"

@@ -1001,3 +1001,22 @@ fn binary_warns_about_an_option_for_an_unknown_dependency() {
         "{err}"
     );
 }
+
+#[test]
+fn verify_names_two_copies_of_the_same_upstream_at_two_revisions() {
+    let root = depot("v-two-copies", SHA);
+    // Un verrou qui résout le même amont à deux révisions : deux copies de ses crates.
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let second =
+        format!("\n[[package]]\nname = \"gres-gpt\"\nsource = \"git+{URL}?tag=v0.3.0#{SHA2}\"\n");
+    fs::write(root.join("Cargo.lock"), format!("{lock}{second}")).unwrap();
+    let message = findings(&root);
+    assert!(
+        message.contains("deux révisions") && message.contains(SHA) && message.contains(SHA2),
+        "{message}"
+    );
+    assert!(message.contains("copies"), "{message}");
+    // Un seul SHA dans le verrou : pas de ce diagnostic.
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    assert!(verify::verify(&root).is_ok());
+}

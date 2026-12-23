@@ -1,5 +1,29 @@
 # Journal des versions de Grès
 
+## 0.5.1 — 2026-12-23 · « Relu par ceux qui l'ont adopté »
+
+- **Guide de l'assemblage corrigé** d'après ce que l'assemblage (0.44.0) a
+  réellement écrit : il a, en plus de ses sept frères pris par chemin, deux
+  dépendances git dans `systeme/xtask/Cargo.toml` (`gres-crc32` et `gres-gpt`,
+  épinglées par étiquette, refusées par `verifier`), que le relevé de 0.5.0
+  avait oubliées ; le guide porte maintenant l'entrée `gres`, le changement
+  `tag` → `rev` et le manifeste réel (8 entrées, lignes `# publication : …`
+  de commentaire comprises). Il note aussi ce que l'adoption a appris : une
+  seule table par URL (la révision de l'outil lui-même reste dans le script
+  de l'assemblage), et ce que l'outil ne couvre pas (copies de `freres/`,
+  copies imbriquées, état de publication).
+- **Les six autres guides relus** contre les dépôts à leur tête publiée
+  (Galet v0.11.0, Ardoise v0.21.1, Tourmaline v0.8.0, Jaspe v0.69.0, Quartz et
+  Pyrite à `origin/main`), `verifier` rejoué sur une archive de chaque tête :
+  Galet, Tourmaline et Jaspe verts tels quels ; Ardoise (3 écarts), Quartz (1)
+  et Pyrite (2) rouges avant le remplacement des étiquettes, verts après. Aucun
+  contenu à changer ; seuls les relevés (têtes, versions) sont mis à jour.
+- **Nouveau diagnostic de `verifier`** : un `Cargo.lock` qui résout un même
+  amont à deux révisions ou plus (le cas des deux copies de `gres-gpt`, l'une
+  venue d'une dépendance transitive épinglée ailleurs) est signalé, avec les
+  révisions en cause, avant les écarts un à un. Essai écrit avant (rouge),
+  mutant ajouté (15 pour la crate).
+
 ## 0.5.0 — 2026-12-23 · « Un seul manifeste, un seul outil »
 
 - **Nouvelle brique `gres-dependances`** (brique de l'hôte, `std`, jamais

@@ -200,6 +200,26 @@ fn check_lock(root: &Path, path: &str, dep: &Dependency, findings: &mut Vec<Stri
             dep.url
         ));
     }
+    // Deux révisions d'un même amont dans le verrou : deux copies de ses
+    // crates (par exemple deux `gres-gpt`), l'une venue d'une dépendance
+    // transitive épinglée ailleurs.
+    let mut distinct: Vec<&str> = sources.iter().map(|s| s.sha.as_str()).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.len() > 1 {
+        let count = if distinct.len() == 2 {
+            "deux".to_string()
+        } else {
+            distinct.len().to_string()
+        };
+        findings.push(format!(
+            "{lock} : {} est résolu à {count} révisions ({}) : plusieurs copies de ses crates dans le graphe ; aligner les épinglages, y compris ceux des dépendances transitives (le manifeste épingle {} à {})",
+            dep.url,
+            distinct.join(", "),
+            dep.name,
+            dep.sha
+        ));
+    }
     for source in sources.iter().filter(|s| s.sha != dep.sha) {
         findings.push(format!(
             "{lock} : {} résolu à {}, le manifeste épingle {} à {}",

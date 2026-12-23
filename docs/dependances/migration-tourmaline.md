@@ -1,6 +1,6 @@
 # Migration de Tourmaline vers `dependances.toml`
 
-Relevé du 2026-12-23 (branche `travail/revocation`, tête `ae1fe18`, 0.8.0) :
+Relevé du 2026-12-23, relu contre la tête publiée `v0.8.0` (`ae1fe18e6442`) : rien n'a changé, `verifier` rejoué sur une archive de cette tête est vert :
 
 | Où | Quoi | Forme actuelle |
 |---|---|---|

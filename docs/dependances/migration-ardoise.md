@@ -1,6 +1,6 @@
 # Migration d'Ardoise vers `dependances.toml`
 
-Relevé du 2026-12-23 (branche `conception/chiffrement-au-repos`, tête `8d62c79`, 0.21.0) :
+Relevé du 2026-12-23, relu contre la tête publiée `v0.21.1` (`117b936abac6`) : mêmes épinglages, toujours trois `tag = "v0.4.1"` à remplacer ; `verifier` rejoué sur une archive de cette tête est rouge (3 écarts) avant le changement, vert après (relevé initial : `conception/chiffrement-au-repos`, `8d62c79`, 0.21.0) :
 
 | Où | Quoi | Forme actuelle |
 |---|---|---|

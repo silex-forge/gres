@@ -1,6 +1,6 @@
 # Migration de Galet vers `dependances.toml`
 
-Relevé du 2026-12-23 (branche `travail/audit`, tête `4d6245c`, 0.8.1) :
+Relevé du 2026-12-23, relu contre la tête publiée `v0.11.0` (`72749ae5787f`) : les épinglages sont les mêmes, `verifier` rejoué sur une archive de cette tête est vert (relevé initial : branche `travail/audit`, `4d6245c`, 0.8.1) :
 
 | Où | Quoi | Forme actuelle |
 |---|---|---|

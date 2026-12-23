@@ -1,6 +1,6 @@
 # Migration de Jaspe vers `dependances.toml`
 
-Relevé du 2026-12-23 (tête `8619b36`, 0.69.0) : Jaspe n'a **aucune dépendance git**
+Relevé du 2026-12-23, relu contre la tête publiée `v0.69.0` (`8619b362f75c`) : rien n'a changé, `verifier` rejoué sur une archive de cette tête est vert pour les deux entrées : Jaspe n'a **aucune dépendance git**
 dans ses `Cargo.toml` et aucun fichier `*.rev`. Ses origines sont du code et des
 ressources **copiés** :
 

@@ -1,7 +1,6 @@
 # Migration de Pyrite vers `dependances.toml`
 
-Ce que Pyrite épingle aujourd'hui, relevé le 2026-12-23 (tête `f654cac`,
-0.19.1) :
+Ce que Pyrite épingle, relevé le 2026-12-23 et relu contre `origin/main` (`f654cac96979`, 0.19.2 dans `Cargo.toml`) : mêmes épinglages ; `verifier` rejoué sur une archive de cette tête est rouge (2 écarts, deux `tag`) avant le changement, vert après :
 
 | Où | Quoi | Forme actuelle |
 |---|---|---|

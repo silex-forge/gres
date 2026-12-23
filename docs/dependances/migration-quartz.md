@@ -1,6 +1,6 @@
 # Migration de Quartz vers `dependances.toml`
 
-Relevé du 2026-12-23 (branche `travail/puce`, tête `1a8ff13`, 0.34.0) :
+Relevé du 2026-12-23, relu contre `origin/main` (`9d6a8b3c924f`, 0.35.0) : toujours un `tag = "v0.4.1"` à remplacer ; `verifier` rejoué sur une archive de cette tête est rouge (1 écart) avant le changement, vert après (relevé initial : `travail/puce`, `1a8ff13`, 0.34.0) :
 
 | Où | Quoi | Forme actuelle |
 |---|---|---|
