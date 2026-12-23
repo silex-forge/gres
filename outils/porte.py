@@ -6,7 +6,8 @@ Pour chaque brique :
   1. format (`cargo fmt --check`) ;
   2. dépendances : seulement celles que `porte.toml` permet (préfixes de
      noms, par chemin) — ni tierce, ni d'un autre projet, ni `build.rs`,
-     donc aucun C ;
+     donc aucun C ; seule exception, le `core` facultatif d'une brique que
+     `std` tire (`rustc-std-workspace-core` renommé `core`) ;
   3. en-têtes : `#![forbid(unsafe_code)]` toujours, `#![no_std]` sauf pour
      une brique de l'hôte (`[package.metadata.gres] hote = true`) ;
   4. sans fonctionnalité, puis avec chacune isolément : clippy
@@ -118,9 +119,21 @@ def is_host(package):
     return bool(settings(package).get("hote"))
 
 
+# Seule dépendance du registre permise : le `core` d'une brique que `std`
+# tire (`rustc-dep-of-std`), facultatif et renommé `core`. Ce n'est pas du
+# code : `pub use core::*`, remplacé par l'espace de travail de `library/`.
+STD_CORE = "rustc-std-workspace-core"
+
+
+def is_std_core(dep):
+    return dep["name"] == STD_CORE and dep.get("optional") and dep.get("rename") == "core"
+
+
 def check_dependencies(name, package, allowed):
     foreign = []
     for dep in package["dependencies"]:
+        if is_std_core(dep):
+            continue
         path = dep.get("path")
         if not path or not any(dep["name"].startswith(prefix) for prefix in allowed):
             foreign.append(dep["name"])

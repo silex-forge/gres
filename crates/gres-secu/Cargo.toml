@@ -8,6 +8,14 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Dépendance de `std` (le client `tty` de Pyrite) : `core` vient alors de
+# l'espace de travail de `library/` (mécanisme `rustc-dep-of-std`).
+rustc-dep-of-std = ["dep:core"]
+
+[dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+
 [dev-dependencies]
 gres-essai.workspace = true
 

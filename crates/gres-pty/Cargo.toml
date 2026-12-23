@@ -1,0 +1,24 @@
+[package]
+name = "gres-pty"
+description = "Pseudo-terminal de Silex sans le noyau : protocole lu comme une donnée hostile dans les deux sens, discipline de ligne (canonique, écho, effacement UTF-8, ISIG, mode brut), clients, groupes et premier plan, sans allocation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Dépendance de `std` (le client `tty` de Pyrite) : `core` vient alors de
+# l'espace de travail de `library/` (mécanisme `rustc-dep-of-std`).
+rustc-dep-of-std = ["dep:core", "gres-secu/rustc-dep-of-std"]
+
+[dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+gres-secu.workspace = true
+
+[dev-dependencies]
+gres-essai.workspace = true
+
+[lints]
+workspace = true

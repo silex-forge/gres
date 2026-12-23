@@ -12,8 +12,9 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.5.2** — le lecteur de tables GPT et la somme qu'il utilise, la
-lecture sûre de données hostiles sur laquelle il repose, les outils
+**État : 0.6.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+lecture sûre de données hostiles sur laquelle il repose, le pseudo-terminal
+(protocole et discipline de ligne, `gres-pty`), les outils
 d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
 la porte de qualité et les mutants communs à tous les dépôts de Silex
 (`outils/`), et le manifeste et l'outil uniques de leurs dépendances git
@@ -30,7 +31,10 @@ Décision de l'utilisateur, à tenir pour toute brique :
   n'est pensée pour y entrer.
 - **Grès est tout en bas** : aucune dépendance vers un autre projet de
   Silex, aucune dépendance tierce, aucun C. Une brique ne dépend que
-  d'autres briques de Grès.
+  d'autres briques de Grès. Seule exception, une brique que `std` tire
+  (`gres-pty` et `gres-secu`, pour le terminal de Pyrite) a une
+  fonctionnalité `rustc-dep-of-std` : son `core` vient alors de
+  `rustc-std-workspace-core`, qui n'est pas du code (`pub use core::*`).
 - **Chaque crate est `no_std`, sans allocation par défaut** ; ce qui coûte
   (allocation, journaux…) est derrière une fonctionnalité Cargo désactivée
   par défaut. **`unsafe` est interdit** (`#![forbid(unsafe_code)]`) sauf
@@ -47,6 +51,7 @@ Décision de l'utilisateur, à tenir pour toute brique :
 |---|---|---|
 | `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
 | `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. Repose sur `gres-crc32` et `gres-secu`. | aucune |
+| `gres-pty` | Pseudo-terminal de Silex sans le noyau : protocole d'un terminal et de ses processus (une trame par message de Basalte), lu comme une donnée hostile **dans les deux sens** ; discipline de ligne (mode canonique, écho, effacement UTF-8, d'un mot, de la ligne, fin de saisie, `^C` et `^\`, traductions, mode brut) ; clients, groupes, premier plan, meneur, taille, fermeture ; sans allocation, bornes écrites. Repose sur `gres-secu`. | aucune |
 | `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
 | `gres-banc` | Banc d'essai QEMU commun (brique de l'hôte, jamais embarquée) : OVMF, machine q35 sous KVM ou émulée, console série avec délai et motif attendu, moniteur (touches, souris, captures), image FAT de l'ESP, disque GPT d'essai pour NVMe. | aucune |
 | `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
@@ -109,6 +114,60 @@ cas hostiles déterministes (`GRES_CASES=n` pour en jouer plus) ; Miri ; une
 liste de mutants sans survivant (`mutants.toml`). Depuis 0.2.0, ses
 lectures de champs, ses intervalles et ses noms passent par `gres-secu`,
 ses essais par `gres-essai`.
+
+### `gres-pty`
+
+Le terminal d'un processus de Silex, sans signaux ni pty dans le noyau :
+le Terminal de Jaspe (ou un faux terminal d'essai) sert un point de
+terminaison ; chaque processus qui a reçu la poignée `tty` lui parle par ce
+protocole, et la discipline de ligne est appliquée **côté serveur**, à un
+seul endroit pour tous les processus qui partagent le terminal.
+
+- **`wire`** : une trame par message (au plus 256 octets : en-tête de 8,
+  données de 248 au plus). Demandes : `Attach(groupe)` (avec une poignée de
+  notification), `Detach`, `Write`, `Read(n)`, `GetAttr`, `SetAttr(quand,
+  réglages)`, `GetWinsize`, `SetWinsize`, `GetForeground`,
+  `SetForeground(groupe)`, `GetGroup` (le groupe du client, qu'un processus
+  inscrit par son parent apprend ainsi). Réponses : `Done`, `Written`,
+  `Data`, `Eof`, `Wait`, `Attr`, `Winsize`, `Foreground`, `Group`,
+  `Refused(pourquoi)`. Tout écart
+  est refusé (code, version, octets réservés, taille du corps, argument,
+  drapeau inconnu) ; une trame acceptée se réécrit à l'identique ;
+  `Reply::answers` refuse une réponse qui ne correspond pas à sa demande.
+- **`Discipline`** : ligne en édition de 4 096 octets (fin comprise),
+  8 192 octets et 64 lignes prêtes à lire ; tampon plein, la touche est
+  refusée et la cloche sonne (en mode brut, l'octet est perdu et compté).
+  `ICRNL`, `INLCR`, `IGNCR` ; `OPOST`, `ONLCR` ; `ISIG`, `ICANON`, `ECHO`,
+  `ECHOE`, `ECHOK`, `ECHONL`, `ECHOCTL`, `NOFLSH`, `IEXTEN` ; `VINTR`,
+  `VQUIT`, `VERASE`, `VKILL`, `VEOF`, `VWERASE`, `VMIN` (0 ou 1), `VTIME`
+  (0). Effacer retire un caractère UTF-8 entier ; une tabulation effacée
+  ramène à sa colonne. Limite : un caractère large compte pour une colonne.
+- **`Session`** : au plus 32 clients. Un client s'inscrit par la poignée
+  reçue au lancement et reçoit une poignée à lui, d'étiquette `CLIENT_TAG |
+  génération | place` : le serveur le reconnaît à elle seule. Le premier
+  inscrit mène la session (seul à changer le premier plan) et met son
+  groupe au premier plan. Une lecture sans rien de prêt, ou hors du premier
+  plan, répond `Wait` : le client attend le bit `READY` de sa notification
+  (le serveur ne diffère jamais une réponse, Basalte n'en garde qu'une).
+  `^C` et `^\` lèvent `INT` et `QUIT` au groupe de premier plan, un
+  changement de taille `WINCH`, la fermeture `HUP` à tous (puis fin de
+  saisie, écritures refusées). Table pleine, l'inscription évince le client
+  le moins récemment servi hors du premier plan, jamais le meneur ; le
+  client évincé se réinscrit.
+- **Ce que l'hôte fait**, en effets et jamais en appel caché : répondre la
+  trame de `Served`, et pour une inscription garder la notification reçue à
+  sa place et joindre une poignée de l'étiquette dite (après avoir vidé
+  `take_released` : fermer la notification de la place, révoquer
+  l'étiquette) ; notifier par `take_notifications` ; montrer à l'écran ce
+  que `Screen` reçoit.
+
+Preuves : essais de chaque règle de la discipline, de chaque refus du
+protocole (trames tronquées, trop longues, codes inconnus, champs hors
+bornes), des clients (identité, meneur, premier plan, signaux, taille,
+fermeture, table pleine) ; trois campagnes (touches et lectures, octets au
+hasard, clients hostiles) ; Miri ; mutants sans survivant ; une cible de
+fuzzing (`cargo run --release -p gres-pty --example fuzz -- <secondes>`)
+jouée par la porte.
 
 ### `gres-secu`
 
@@ -306,7 +365,8 @@ Quartz, Ardoise, Tourmaline, Jaspe, Galet, assemblage).
    Lire les données hostiles avec `gres-secu`, essayer avec `gres-essai`.
 3. Dépendances : d'autres briques de Grès seulement, par
    `[workspace.dependencies]` (`check.sh` refuse tout le reste, et tout
-   `build.rs`).
+   `build.rs`), plus, pour une brique que `std` tire, le `core` facultatif
+   de `rustc-dep-of-std` (`rustc-std-workspace-core` renommé `core`).
 4. Essais d'abord (TDD) : cas nominaux, chaque refus, une campagne de cas
    hostiles déterministe ; ils passent sous Miri (campagnes réduites sous
    `cfg(miri)`).
@@ -330,7 +390,8 @@ python3 -I outils/mutants.py gres-secu  # les mutants seuls
 `check.sh` essaie d'abord les outils (`outils/essai_outils.py`), puis
 lance `outils/porte.py`, réglé par `porte.toml`. Pour chaque brique, seule :
 format ; dépendances permises seulement (préfixes de `porte.toml`, par
-chemin ; ni tierce, ni `build.rs`, donc aucun C) ; `#![forbid(unsafe_code)]`
+chemin ; ni tierce, ni `build.rs`, donc aucun C ; seul le `core` facultatif
+d'une brique que `std` tire passe) ; `#![forbid(unsafe_code)]`
 et, hors brique de l'hôte, `#![no_std]` ; sans fonctionnalité puis avec
 chacune isolément, clippy `-D warnings` et construction pour la cible sans
 `std` ; essais ; documentation ; fuzzing. Puis Miri : **un processus par

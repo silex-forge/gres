@@ -823,3 +823,125 @@ brique = "gres-dependances"
 fichier = "src/cargo.rs"
 avant = ".position(|s| s.url == url && s.sha == sha && s.query == query);"
 apres = ".position(|s| s.url == url && s.sha == sha);"
+
+# --- gres-pty
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''b'\r' if iflag.contains(InputFlags::ICRNL) => b'\n','''
+apres = '''b'\r' if iflag.contains(InputFlags::ICRNL) => b'\r','''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''if !self.local(LocalFlags::NOFLSH) {'''
+apres = '''if self.local(LocalFlags::NOFLSH) {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''byte & 0xC0 == 0x80'''
+apres = '''byte & 0xC0 == 0xC0'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''b'\t' => (self.column | 7).saturating_add(1),'''
+apres = '''b'\t' => self.column.saturating_add(1),'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''if self.ready.free() < self.line_len || self.lines.free() == 0 {'''
+apres = '''if self.ready.free() < self.line_len {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''if self.line_len.saturating_add(1) >= LINE_MAX {'''
+apres = '''if self.line_len >= LINE_MAX {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''byte ^ 0x40'''
+apres = '''byte ^ 0x20'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''cc.get(cc::VMIN) == Some(&0)'''
+apres = '''cc.get(cc::VMIN) == Some(&1)'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''if client.group == group && client.waiting {'''
+apres = '''if client.waiting {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''Reply::Refused(Refusal::NotLeader)'''
+apres = '''Reply::Done'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''let wants = usize::from(matches!(request, Request::Attach(_)));'''
+apres = '''let wants = handles;'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''.filter(|&(slot, _)| Some(slot) != self.leader)'''
+apres = '''.filter(|_| true)'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''(client.tag == tag).then_some(slot)'''
+apres = '''Some(slot)'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''return wait(self);'''
+apres = '''return Reply::Wait;'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''client.bits |= signal;'''
+apres = '''client.bits |= bits::INT;'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/wire.rs"
+avant = '''if reserved != 0 {'''
+apres = '''if false {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/wire.rs"
+avant = '''if n == 0 || usize::from(n) > DATA_MAX {'''
+apres = '''if usize::from(n) > DATA_MAX {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/wire.rs"
+avant = '''Self::Written(n) if usize::from(n) <= bytes.len()'''
+apres = '''Self::Written(_)'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/wire.rs"
+avant = '''Self::Data(data) => data.len() <= usize::from(n),'''
+apres = '''Self::Data(_) => true,'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/lib.rs"
+avant = '''self.cc[cc::VMIN] <= 1 && self.cc[cc::VTIME] == 0'''
+apres = '''self.cc[cc::VTIME] == 0'''

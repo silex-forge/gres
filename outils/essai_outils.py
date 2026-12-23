@@ -65,8 +65,16 @@ class Porte(unittest.TestCase):
             package(deps=[{"name": "gres-secu", "path": None}]),  # du registre
             package(deps=[{"name": "serde", "path": "/r/serde"}]),  # tierce
             package(targets=[{"kind": ["custom-build"], "src_path": "build.rs"}]),
+            # Le `core` de std, mais obligatoire, ou sous un autre nom.
+            package(deps=[{"name": "rustc-std-workspace-core", "path": None,
+                           "optional": False, "rename": "core"}]),
+            package(deps=[{"name": "rustc-std-workspace-core", "path": None,
+                           "optional": True, "rename": None}]),
         ):
             refused(self, porte.check_dependencies, "gres-x", bad, ["gres-"])
+        std_core = {"name": "rustc-std-workspace-core", "path": None,
+                    "optional": True, "rename": "core"}
+        porte.check_dependencies("gres-x", package(deps=[std_core]), ["gres-"])
 
     def test_headers(self):
         folder = scratch("en-tetes")

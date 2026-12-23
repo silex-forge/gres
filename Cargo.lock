@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "gres-banc"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -14,22 +14,22 @@ dependencies = [
 
 [[package]]
 name = "gres-crc32"
-version = "0.5.2"
+version = "0.6.0"
 
 [[package]]
 name = "gres-dependances"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "gres-essai",
 ]
 
 [[package]]
 name = "gres-essai"
-version = "0.5.2"
+version = "0.6.0"
 
 [[package]]
 name = "gres-gpt"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -37,8 +37,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "gres-secu"
-version = "0.5.2"
+name = "gres-pty"
+version = "0.6.0"
 dependencies = [
  "gres-essai",
+ "gres-secu",
+ "rustc-std-workspace-core",
 ]
+
+[[package]]
+name = "gres-secu"
+version = "0.6.0"
+dependencies = [
+ "gres-essai",
+ "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "rustc-std-workspace-core"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa9c45b374136f52f2d6311062c7146bff20fec063c3f5d46a410bd937746955"

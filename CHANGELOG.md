@@ -1,5 +1,44 @@
 # Journal des versions de Grès
 
+## 0.6.0 — 2026-12-23 · « Un terminal sans le noyau »
+
+- **Nouvelle brique `gres-pty`** : le pseudo-terminal de Silex, servi par le
+  Terminal de Jaspe (ou un faux terminal d'essai) à tous les processus qui
+  tiennent la poignée `tty`, sans signaux ni pty dans Basalte. `no_std`, sans
+  allocation, sans `unsafe`, sur `gres-secu` seule.
+- **Protocole** (`wire`) : une trame par message de Basalte (256 octets au
+  plus, données de 248), onze demandes et dix réponses ; lu comme une donnée
+  hostile dans les deux sens (le serveur décode des clients quelconques, le
+  client un serveur qu'il ne connaît pas) ; toute trame acceptée se réécrit à
+  l'identique ; `Reply::answers` refuse une réponse qui ne correspond pas à sa
+  demande (plus d'octets que demandés, autre genre).
+- **Discipline de ligne**, côté serveur : mode canonique (ligne de 4 096
+  octets, 8 192 octets et 64 lignes prêtes au plus, cloche au-delà),
+  effacement d'un caractère UTF-8 entier, d'un mot (`IEXTEN`), de la ligne,
+  tabulation effacée jusqu'à sa colonne, fin de saisie, écho et `^X`,
+  `ECHONL`, `ICRNL`/`INLCR`/`IGNCR`, `OPOST`/`ONLCR`, `^C` et `^\` (`ISIG`,
+  `NOFLSH`), mode brut (`VMIN` 0 ou 1, `VTIME` 0 : pas d'horloge dans le
+  serveur), passage d'un mode à l'autre sans perdre la saisie.
+- **Clients** (`Session`) : 32 au plus, reconnus par l'étiquette de la poignée
+  que le terminal leur donne à l'inscription ; meneur de session (le premier
+  inscrit, seul à changer le premier plan), groupe de premier plan, lecture
+  hors du premier plan qui attend (pas de `SIGTTIN`), bits `HUP`, `INT`,
+  `QUIT`, `TERM` (réservé à brush), `WINCH`, `READY` ; le serveur ne diffère
+  jamais une réponse (`Wait`, puis `READY`). Table pleine : éviction du client
+  le moins récemment servi hors du premier plan, jamais du meneur. Les appels
+  système restent à l'hôte, en effets (`Served`, `take_notifications`,
+  `take_released`).
+- **Preuves** : 46 essais (règles de la discipline, refus du protocole —
+  trames tronquées, trop longues, codes inconnus, champs hors bornes —,
+  clients), trois campagnes à graine (touches et lectures, octets au hasard,
+  clients hostiles), Miri, 20 mutants, cible de fuzzing jouée par la porte.
+- Limite dite : un caractère large compte pour une colonne à l'effacement.
+- **`gres-pty` et `gres-secu` dans `std`** : fonctionnalité `rustc-dep-of-std`
+  (le `core` de l'espace de travail de `library/`, comme `ardoise-proto`) ; la
+  porte commune (`outils/porte.py`) permet ce seul `core` facultatif renommé,
+  et le refuse obligatoire ou sous un autre nom (essai dans
+  `outils/essai_outils.py`).
+
 ## 0.5.2 — 2026-12-23 · « Deux sources, une seule révision »
 
 - **`verifier` signale une même révision prise par deux sélecteurs** : le
