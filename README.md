@@ -12,11 +12,12 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.4.1** — le lecteur de tables GPT et la somme qu'il utilise, la
+**État : 0.5.0** — le lecteur de tables GPT et la somme qu'il utilise, la
 lecture sûre de données hostiles sur laquelle il repose, les outils
 d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
-et la porte de qualité et les mutants communs à tous les dépôts de Silex
-(`outils/`).
+la porte de qualité et les mutants communs à tous les dépôts de Silex
+(`outils/`), et le manifeste et l'outil uniques de leurs dépendances git
+(`gres-dependances`, jamais livré).
 
 ## Principes
 
@@ -49,6 +50,7 @@ Décision de l'utilisateur, à tenir pour toute brique :
 | `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
 | `gres-banc` | Banc d'essai QEMU commun (brique de l'hôte, jamais embarquée) : OVMF, machine q35 sous KVM ou émulée, console série avec délai et motif attendu, moniteur (touches, souris, captures), image FAT de l'ESP, disque GPT d'essai pour NVMe. | aucune |
 | `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
+| `gres-dependances` | Manifeste unique (`dependances.toml`) et outil unique des dépendances git de Silex (brique de l'hôte, binaire du même nom, jamais embarquée) : `verifier`, `etat`, `maj`, `ordre`. Voir « Dépendances » ci-dessous. | aucune |
 
 ### `gres-gpt`
 
@@ -204,6 +206,92 @@ qui attend, capturée par le moniteur ; mutants de ses contrôles de
 lecture. `GRES_BANC_QEMU=1` exige le scénario (la CI l'exige), sinon il
 est sauté là où QEMU ou OVMF manquent ; `GRES_BANC_NO_KVM` le force en
 émulation. Hors Miri (`miri = false` : il lance des processus).
+
+## Dépendances
+
+Avant 0.5.0, chaque dépôt de Silex épinglait ses amonts à sa manière : un
+`epinglage.toml` lu par un script (l'assemblage), des fichiers `*.rev` lus par
+d'autres, `rev = …` ou `tag = …` dans les `Cargo.toml`, du code copié ou porté
+dont l'origine ne tenait qu'à une phrase de `NOTICE`. Grès apporte **un
+manifeste par dépôt** et **un outil**, `gres-dependances` (la brique du même
+nom : outil de l'hôte, `std`, jamais embarqué ; aucune dépendance autre que
+Grès, l'analyse du manifeste et la lecture des `Cargo.toml` sont écrites ici).
+
+### Le manifeste `dependances.toml`
+
+À la racine du dépôt. Un sous-ensemble étroit de TOML : une table
+`[[dependance]]` par dépendance, des chaînes entre guillemets, une liste de
+chaînes sur une seule ligne.
+
+```toml
+format = 1                       # version du format de ce fichier
+licence_depot = "MIT OR Apache-2.0"
+
+[[dependance]]
+nom = "gres"                     # nom du dépôt, pour un frère
+url = "https://github.com/silex-forge/gres"   # https, sans « .git » final
+sha = "a01418032cce52f65f500a68e2e8333540590ce4"  # 40 chiffres hexa minuscules
+version = "0.4.1"                # lisible, à titre d'information
+licence = "MIT OR Apache-2.0"    # expression SPDX
+nature = "frere"                 # frere | copie | porte | programme-separe | outil
+chemins = ["Cargo.toml"]         # où l'épinglage figure (ou ce qui est copié)
+correctifs = "toolchain/patches" # facultatif : dossier de correctifs
+```
+
+- **`sha`** : toujours le SHA complet du commit, jamais une branche, un tag
+  seul ni un SHA court (un tag se déplace, une branche avance).
+- **`nature`** : `frere` (dépôt de Silex), `copie` (code copié d'un amont),
+  `porte` (code porté ou corrigé d'un amont), `programme-separe` (programme
+  qu'on lance mais qu'on ne lie ni ne copie : la seule nature permise pour
+  une licence GPL, LGPL ou AGPL dans un dépôt MIT ou Apache), `outil`.
+- **`chemins`** : chemins relatifs au dépôt (jamais `..`, jamais absolus, jamais
+  un lien symbolique). Un `*.rev` doit contenir exactement le SHA ; un
+  `Cargo.toml` doit épingler chaque dépendance git de cette URL à `rev = "<sha>"` ;
+  tout autre chemin doit exister.
+- **Analyse stricte** : champ inconnu, doublon (nom ou URL), SHA court, licence
+  absente ou mal formée, URL avec identifiants, port, requête ou `..`, nom qui
+  commencerait par `-` : refus, avec la ligne en cause. Taille, longueur de
+  ligne, nombres de dépendances (256) et de chemins (64) sont bornés.
+
+### L'outil
+
+```sh
+cargo run -p gres-dependances -- <commande>     # ou le binaire gres-dependances
+```
+
+| Commande | Rôle |
+|---|---|
+| `verifier [--depot D]` | Le manifeste dit-il ce que le dépôt contient ? Compare avec chaque `Cargo.toml` (rev égale au SHA ; étiquette seule, branche ou absence de rev refusées), avec le `Cargo.lock` le plus proche (la source doit être au SHA), avec les `*.rev` ; refuse aussi un `Cargo.toml` qui a une dépendance git non déclarée, un `*.rev` non déclaré, un chemin absent ou lien symbolique, un dossier de correctifs absent, et une licence GPL/LGPL/AGPL imposée (un `OR` avec une alternative permissive passe, comme `GPL-2.0 OR BSD-3-Clause`) dans un dépôt permissif, sauf nature `programme-separe`. Tous les écarts sont rapportés d'un coup ; code 1 s'il y en a. |
+| `etat [--depot D] [--json] [--clone NOM=CHEMIN]… [--amont NOM=URL]…` | Pour chaque dépendance : tête de l'amont, retard (en commits avec un clone local, sinon « inconnu »), dernière version taguée et si elle est plus récente que celle déclarée. Sans option, interroge l'URL du manifeste par `git ls-remote` (réseau) ; `--clone` donne un clone local, `--amont` une autre URL ou un chemin. Sortie texte ou JSON. Ne s'arrête jamais sur une dépendance illisible : la raison va dans `note`. |
+| `maj [--depot D] [--clone …] [--amont …] [--version V] [--simuler] NOM [SHA]` | Avance l'épinglage de `NOM` partout où il figure : manifeste (SHA et version), `Cargo.toml` (`rev`), `*.rev`. Sans `SHA`, la tête de l'amont. Le SHA doit être prouvé (présent dans le clone, ou référence annoncée par l'amont) ; la version vient de l'étiquette qui désigne le SHA, sinon `--version` est exigé. Refuse un dépôt qui n'est pas cohérent. **Ne lance aucune construction, ne touche pas à `Cargo.lock`, ne fusionne ni ne commit jamais** : il écrit les fichiers (ou, avec `--simuler`, rien) puis affiche les commandes à lancer ensuite (`cargo update --manifest-path … -p … --precise …` pour chaque crate, la porte du dépôt, `verifier`). |
+| `ordre DOSSIER [--apres NOM]` | Lit les `dependances.toml` des dépôts frères sous `DOSSIER` et donne l'ordre de mise à jour en cascade : les dépôts dont d'autres dépendent d'abord, par niveaux (alphabétique dans un niveau). `--apres NOM` ne garde que ceux qui dépendent, de près ou de loin, de `NOM`. Un cycle est refusé et nommé (`a -> b -> a`). |
+
+Codes de sortie : 0 réussi, 1 refus, 2 usage.
+
+### Sûreté
+
+La sortie de `git` est une donnée hostile (un amont, un clone local peuvent mentir) :
+
+- sortie bornée à 1 Mio (lue par un fil qui s'arrête au plafond : la sortie est
+  alors refusée), délai de 60 s (l'appel est tué), environnement vidé (ni configuration utilisateur, ni invite, ni
+  `ext::`, protocoles limités à `https` et `file`) ;
+- lignes lues comme du texte, jamais exécutées ; chaque SHA et chaque nom de
+  référence est validé, les lignes invalides sont ignorées, au plus 20 000 références ;
+- aucune valeur n'atteint `git` sans validation : jamais un début en `-`
+  (`maj -x`, `--clone -x=…` sont refusés), jamais un caractère de contrôle,
+  toujours `--` avant un dépôt ; un clone doit être la racine d'un dépôt ;
+- aucune panique sur entrée (essais, campagne déterministe, fuzzing, Miri sur
+  l'analyse) ; aucune écriture hors des fichiers que le manifeste désigne, chacune
+  par fichier temporaire voisin renommé ; aucun jeton, aucun secret n'est lu ni écrit.
+
+Hors périmètre de 0.5.0 : les crates du registre (crates.io), tenues par
+`Cargo.lock`.
+
+### Adopter le manifeste
+
+Un guide par dépôt, avec le contenu exact proposé et ce qu'il faut changer dans
+le dépôt, est dans [`docs/dependances/`](docs/dependances/README.md) (Pyrite,
+Quartz, Ardoise, Tourmaline, Jaspe, Galet, assemblage).
 
 ## Ajouter une brique
 
@@ -422,6 +510,13 @@ Chacun garde ses scénarios, sa construction, son parallélisme et son
   (`arg("-smp")` pour le garder), écrit la console série dans
   `serie.log` du dossier de la machine, et attend toujours avec un délai
   (aucune attente sans fin).
+
+### Tous les dépôts → `dependances.toml` (`gres-dependances`)
+
+Chaque dépôt qui épingle un amont écrit son `dependances.toml` (contenu exact
+proposé par dépôt dans [`docs/dependances/`](docs/dependances/README.md)), remplace
+ses étiquettes seules par des `rev`, et ajoute `gres-dependances verifier` à
+sa porte. Basalte, Onyx et Grès n'ont rien à déclarer.
 
 ### Tous les dépôts → `outils/` (porte et mutants communs)
 

@@ -1,5 +1,65 @@
 # Journal des versions de Grès
 
+## 0.5.0 — 2026-12-23 · « Un seul manifeste, un seul outil »
+
+- **Nouvelle brique `gres-dependances`** (brique de l'hôte, `std`, jamais
+  embarquée, aucune dépendance hors Grès ; bibliothèque et binaire du même
+  nom) : le manifeste unique et l'outil unique des dépendances git de tout
+  Silex. Avant, les épinglages étaient éparpillés (`epinglage.toml` de
+  l'assemblage, fichiers `*.rev`, `rev` et `tag` des `Cargo.toml`, origines
+  de code copié ou porté dans les `NOTICE`) et faits à la main.
+- **Format `dependances.toml`** (un par dépôt) : pour chaque dépendance, nom,
+  URL https, SHA complet de 40 caractères (jamais une branche, une étiquette
+  seule ni un SHA court), version lisible, licence SPDX, nature (`frere`,
+  `copie`, `porte`, `programme-separe`, `outil`), chemins concernés et
+  dossier de correctifs éventuel. Analyse stricte écrite ici (sous-ensemble
+  étroit de TOML, aucune crate tierce) : champ inconnu, doublon, SHA court,
+  licence absente ou mal formée, URL avec identifiants, port ou `..`, nom en
+  `-`, chemin hors dépôt : refus avec la ligne ; taille, ligne, nombres de
+  dépendances (256) et de chemins (64) bornés.
+- **`gres-dependances verifier`** : confronte le manifeste à `Cargo.toml`
+  (`rev` égale au SHA ; étiquette seule, branche ou absence de `rev`
+  refusées), au `Cargo.lock` le plus proche, aux `*.rev`, à l'existence des
+  chemins et des correctifs (jamais de lien symbolique suivi) ; refuse une
+  dépendance git ou un `*.rev` non déclarés ; refuse une licence GPL, LGPL ou
+  AGPL imposée (expression SPDX évaluée : `GPL-2.0 OR BSD-3-Clause` passe)
+  dans un dépôt permissif sauf nature `programme-separe`. Tous les écarts
+  d'un coup.
+- **`etat`** : tête de l'amont, retard en commits (clone local) ou
+  tête et dernière version taguée (`git ls-remote`, un dépôt local pour les
+  essais), version plus récente que celle déclarée ; sortie texte ou JSON ;
+  une dépendance illisible devient une note, jamais un arrêt.
+- **`maj NOM [SHA]`** : avance l'épinglage partout où il figure (manifeste,
+  `Cargo.toml`, `*.rev`), le SHA devant être prouvé par le clone ou les
+  références de l'amont, la version venant de l'étiquette ou de `--version` ;
+  `--simuler` n'écrit rien. Ne lance aucune construction, ne touche pas à
+  `Cargo.lock`, ne fusionne ni ne commit : affiche les commandes de verrou
+  (`cargo update … --precise`) et de porte à lancer ensuite.
+- **`ordre DOSSIER [--apres NOM]`** : l'ordre de mise à jour en cascade des
+  dépôts frères, par niveaux ; un cycle est refusé et nommé.
+- **Sortie de `git` tenue pour hostile** : environnement vidé, protocoles
+  `https` et `file` seulement, sortie bornée à 1 Mio, délai de 60 s, lignes
+  invalides ignorées, références bornées, aucune valeur passée à `git` sans
+  validation (jamais de début en `-`, toujours `--`), un clone doit être la
+  racine d'un dépôt.
+- **Essais** (écrits avant le code, rouge d'abord) : analyse pure (29 essais,
+  Miri compris : manifeste, SPDX, `Cargo.toml`, `Cargo.lock`, sortie de
+  `git`, graphe, JSON, campagne de manifestes mutés) ; dépôts et amonts
+  jetables créés dans le dossier temporaire du banc (SHA inexistant, URL
+  étrange, options injectées, manifeste tronqué à chaque octet, cycle,
+  sortie de plus de 1 Mio, références hostiles, délai dépassé, liens
+  symboliques), binaire de bout en bout ; fuzzing déterministe
+  (`examples/fuzz.rs`) ; 14 mutants dans `mutants.toml`.
+- Les manifestes proposés pour Pyrite, Quartz, Ardoise, Tourmaline, Jaspe,
+  Galet et l'assemblage ont été essayés par l'outil sur une copie des
+  `Cargo.toml`, `Cargo.lock` et `*.rev` de chaque dépôt.
+- Documentation : section « Dépendances » du README, un guide de migration
+  par dépôt dans `docs/dependances/` (relevé des épinglages, contenu exact de
+  chaque `dependances.toml`, changements à faire). Le relevé trouve quatre
+  dépôts qui épinglent Grès par étiquette seule, et deux origines sans
+  révision notée (le pilote `rtw89` de Linux, `google/fonts`).
+- CI : `gres-dependances` dans la matrice. Aucun autre dépôt n'est modifié.
+
 ## 0.4.1 — 2026-12-16 · « Une intégration continue qui se lit »
 
 - `.github/workflows/ci.yml` : le nom de l'étape des mutants contenait

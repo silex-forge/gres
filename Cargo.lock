@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "gres-banc"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -14,15 +14,22 @@ dependencies = [
 
 [[package]]
 name = "gres-crc32"
-version = "0.4.1"
+version = "0.5.0"
+
+[[package]]
+name = "gres-dependances"
+version = "0.5.0"
+dependencies = [
+ "gres-essai",
+]
 
 [[package]]
 name = "gres-essai"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "gres-gpt"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -31,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "gres-secu"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "gres-essai",
 ]

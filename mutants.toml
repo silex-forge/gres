@@ -719,3 +719,89 @@ brique = "gres-banc"
 fichier = "src/disk.rs"
 avant = "        if part.content.len() as u64 > part.sectors * SECTOR {"
 apres = "        if false {"
+
+# --- gres-dependances
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/manifest.rs"
+avant = "    text.len() == 40\n"
+apres = "    text.len() >= 40\n"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/spdx.rs"
+avant = "        Expr::Or(a, b) => forces_copyleft(a) && forces_copyleft(b),"
+apres = "        Expr::Or(a, b) => forces_copyleft(a) || forces_copyleft(b),"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/cargo.rs"
+avant = "    path = path.strip_suffix(\".git\").unwrap_or(path);\n"
+apres = "    path = path;\n"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/verify.rs"
+avant = "                Ok(text) if text.trim() == dep.sha => {}"
+apres = "                Ok(_) => {}"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/verify.rs"
+avant = "    for source in sources.iter().filter(|s| s.sha != dep.sha) {"
+apres = "    for source in sources.iter().filter(|_| false) {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/git.rs"
+avant = "    if value.starts_with('-') {"
+apres = "    if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/git.rs"
+avant = "        if stdout.len() > MAX_OUTPUT {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/ordre.rs"
+avant = ".filter(|(_, deps)| deps.iter().all(|dep| done.contains(dep)))"
+apres = ".filter(|(_, deps)| deps.is_empty())"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/manifest.rs"
+avant = "        if dependencies.iter().any(|other| other.name == dep.name) {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/maj.rs"
+avant = "    if target == dep.sha && version.is_none_or(|v| v == dep.version) {"
+apres = "    if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/spdx.rs"
+avant = "        while self.peek() == Some(&Token::Or) {"
+apres = "        while false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/git.rs"
+avant = "    let digits = tag.strip_prefix('v').unwrap_or(tag);\n"
+apres = "    let digits = tag.strip_prefix('v').unwrap_or(tag).split('-').next().unwrap_or(tag);\n"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/git.rs"
+avant = "    if working || bare {"
+apres = "    if true {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/cli.rs"
+avant = "    if options.simuler {"
+apres = "    if false {"

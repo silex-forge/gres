@@ -1,0 +1,26 @@
+[package]
+name = "gres-dependances"
+description = "Manifeste unique et outil unique des dépendances git de Silex (outil de l'hôte, jamais embarqué) : analyse stricte de dependances.toml, vérification contre Cargo.toml, Cargo.lock et *.rev, retard sur l'amont, avance d'un épinglage, ordre de mise à jour en cascade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Outil de l'hôte : il tire `std` et lance `git`. La porte ne le construit
+# pas pour la cible sans `std`. Miri joue l'analyse (manifeste, SPDX, Cargo)
+# qui est pure ; les essais qui lancent `git` sont hors Miri
+# (`#![cfg(not(miri))]`).
+[package.metadata.gres]
+hote = true
+
+[[bin]]
+name = "gres-dependances"
+path = "src/main.rs"
+
+[dev-dependencies]
+gres-essai.workspace = true
+
+[lints]
+workspace = true
