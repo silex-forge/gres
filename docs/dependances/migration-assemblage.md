@@ -45,6 +45,14 @@ Ce que l'assemblage a appris en l'adoptant :
   a voulu aussi épingler la révision de Grès qui fournit l'outil lui-même
   (`outils/gres-dependances.sh`, qui prend l'outil par `git archive` à une révision fixe) : ce n'est
   pas une dépendance compilée, elle reste dans le script, la table `gres` est celle que `xtask` compile.
+- **Deux copies liées d'une même révision** : l'assemblage prenait `gres-gpt` à la fois par
+  `tag = "v0.4.1"` (dans un frère) et par `rev = "a014180…"` (dans son `xtask`). Même SHA, mais cargo
+  écrit deux sources dans `Cargo.lock` (`?tag=v0.4.1#a014180…` et `?rev=a014180…#a014180…`) : deux
+  copies liées des crates. Depuis Grès 0.5.2, `verifier` le signale (« deux sources distinctes pour la même
+  révision »), avec les paquets de chaque source ; même chose pour `branch` + `rev`. À changer : n'épingler
+  l'amont que par `rev = "<sha>"`, partout, y compris dans le `Cargo.toml` du **frère** qui tire le paquet
+  (`cargo tree -i <paquet>` dit lequel), puis republier ce frère. Un SHA différent, lui, relève du
+  diagnostic « deux révisions » de 0.5.1.
 - **Commentaires libres** : une ligne de commentaire `# publication : …` dans chaque table (et un
   en-tête daté) est ignorée par l'analyse ; l'assemblage s'en sert pour la table des révisions de son README.
 - **Ce que l'outil ne couvre pas** : le contenu des copies de `freres/` (relu contre les objets Git),

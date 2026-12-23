@@ -220,6 +220,37 @@ fn check_lock(root: &Path, path: &str, dep: &Dependency, findings: &mut Vec<Stri
             dep.sha
         ));
     }
+    // Une même révision prise par deux sélecteurs (`tag` et `rev`, `branch`
+    // et `rev`) : cargo y voit deux sources, donc deux copies liées.
+    let mut by_sha: Vec<&str> = sources.iter().map(|s| s.sha.as_str()).collect();
+    by_sha.sort_unstable();
+    by_sha.dedup();
+    for sha in by_sha {
+        let same: Vec<_> = sources.iter().filter(|s| s.sha == sha).collect();
+        if same.len() > 1 {
+            let count = if same.len() == 2 {
+                "deux".to_string()
+            } else {
+                same.len().to_string()
+            };
+            let list: Vec<String> = same
+                .iter()
+                .map(|s| {
+                    let selector = if s.query.is_empty() {
+                        String::new()
+                    } else {
+                        format!("?{}", s.query)
+                    };
+                    format!("`{}{selector}` ({})", s.url, s.packages.join(", "))
+                })
+                .collect();
+            findings.push(format!(
+                "{lock} : {count} sources distinctes pour la même révision {sha} : {} ; cargo en fait {count} dépôts, donc {count} copies liées des crates de {}. À changer : n'épingler cet amont que par `rev = \"{sha}\"`, partout ; la forme `tag` ou `branch` se trouve dans le Cargo.toml de ce dépôt (signalé plus haut) ou dans celui du frère qui tire ces paquets (`cargo tree -i <paquet>`), à corriger chez lui puis à republier",
+                list.join(" et "),
+                dep.name
+            ));
+        }
+    }
     for source in sources.iter().filter(|s| s.sha != dep.sha) {
         findings.push(format!(
             "{lock} : {} résolu à {}, le manifeste épingle {} à {}",

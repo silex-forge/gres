@@ -1020,3 +1020,35 @@ fn verify_names_two_copies_of_the_same_upstream_at_two_revisions() {
     fs::write(root.join("Cargo.lock"), lock).unwrap();
     assert!(verify::verify(&root).is_ok());
 }
+
+#[test]
+fn verify_flags_one_revision_taken_by_two_selectors() {
+    // Même SHA, mais une source `?tag=` et une source `?rev=` : cargo y voit
+    // deux dépôts, donc deux copies liées des crates (deux `gres-gpt`).
+    for (other, word) in [("tag=v0.4.1", "tag=v0.4.1"), ("branch=main", "branch=main")] {
+        let root = depot("v-selectors", SHA);
+        let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let second = format!(
+            "\n[[package]]\nname = \"gres-gpt\"\nsource = \"git+{URL}?{other}#{SHA}\"\n\n[[package]]\nname = \"gres-crc32\"\nsource = \"git+{URL}?{other}#{SHA}\"\n"
+        );
+        fs::write(root.join("Cargo.lock"), format!("{lock}{second}")).unwrap();
+        let message = findings(&root);
+        assert!(
+            message.contains("deux sources distinctes pour la même révision")
+                && message.contains(word)
+                && message.contains(&format!("rev={SHA}"))
+                && message.contains("gres-gpt")
+                && message.contains("cargo tree -i")
+                && message.contains("rev = \""),
+            "{word} : {message}"
+        );
+        assert!(!message.contains("deux révisions"), "{message}");
+    }
+    // La même forme répétée par plusieurs paquets : une seule source, rien à dire.
+    let root = depot("v-selectors-same", SHA);
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let again =
+        format!("\n[[package]]\nname = \"gres-crc32\"\nsource = \"git+{URL}?rev={SHA}#{SHA}\"\n");
+    fs::write(root.join("Cargo.lock"), format!("{lock}{again}")).unwrap();
+    assert!(verify::verify(&root).is_ok());
+}

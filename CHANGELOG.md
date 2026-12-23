@@ -1,5 +1,23 @@
 # Journal des versions de Grès
 
+## 0.5.2 — 2026-12-23 · « Deux sources, une seule révision »
+
+- **`verifier` signale une même révision prise par deux sélecteurs** : le
+  `Cargo.lock` de l'assemblage (Silex 0.44.0) avait `gres-gpt` en
+  `?tag=v0.4.1#a014180…` et en `?rev=a014180…#a014180…` : même SHA, donc le
+  diagnostic de 0.5.1 (révisions différentes) se taisait, mais cargo y voit deux
+  sources, donc deux copies liées des crates. Le cas `branch` + `rev` est
+  couvert de même. Le message nomme les sources avec leurs paquets, dit quoi
+  changer (n'épingler que par `rev = "<sha>"`, partout) et chez qui (le
+  `Cargo.toml` de ce dépôt, signalé par ailleurs, ou celui du frère qui tire ces
+  paquets, trouvé par `cargo tree -i <paquet>`).
+- `cargo::lock_sources` rend maintenant, par source, le sélecteur (`query`) et les
+  paquets qui la tirent (`packages`) ; deux sources ne se confondent plus que si
+  URL, SHA et sélecteur sont les mêmes.
+- Essais écrits d'abord (rouges : tag + rev, branch + rev ; un même sélecteur
+  répété par deux paquets ne dit rien), 17 mutants pour la crate.
+- Guide de l'assemblage mis à jour.
+
 ## 0.5.1 — 2026-12-23 · « Relu par ceux qui l'ont adopté »
 
 - **Guide de l'assemblage corrigé** d'après ce que l'assemblage (0.44.0) a

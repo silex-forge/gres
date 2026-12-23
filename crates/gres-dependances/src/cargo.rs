@@ -10,6 +10,8 @@ use crate::manifest::valid_sha;
 
 /// Nombre maximal de sources lues dans un Cargo.lock.
 const MAX_SOURCES: usize = 10_000;
+/// Nombre maximal de paquets retenus par source.
+const MAX_PACKAGES: usize = 32;
 
 /// Épinglage d'une dépendance git d'un Cargo.toml.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,10 @@ pub struct LockSource {
     pub url: String,
     /// SHA résolu.
     pub sha: String,
+    /// Sélecteur écrit après `?` (`rev=…`, `tag=…`, `branch=…`), vide sinon.
+    pub query: String,
+    /// Paquets du verrou qui tirent cette source.
+    pub packages: Vec<String>,
 }
 
 /// URL comparable : sans `.git` final, sans `/` final, schéma et hôte en
@@ -197,12 +203,33 @@ pub fn scan_manifest(text: &str) -> Result<Vec<GitDep>, String> {
     Ok(deps)
 }
 
-/// Les sources git (distinctes) d'un Cargo.lock.
+/// Les sources git (distinctes) d'un Cargo.lock, chacune avec le sélecteur
+/// écrit après `?` et les paquets qui la tirent : pour cargo, `?tag=v1` et
+/// `?rev=<sha>` sont deux sources, même au même SHA.
 #[must_use]
 pub fn lock_sources(text: &str) -> Vec<LockSource> {
     let mut sources: Vec<LockSource> = Vec::new();
+    let mut package = String::new();
     for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("source") else {
+        let line = line.trim();
+        if let Some(rest) = line
+            .strip_prefix("name")
+            .and_then(|r| r.trim_start().strip_prefix('='))
+        {
+            package = quoted(rest.trim())
+                .map(|(name, _)| name)
+                .filter(|name| {
+                    !name.is_empty()
+                        && name.len() <= 64
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                })
+                .unwrap_or("")
+                .to_string();
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("source") else {
             continue;
         };
         let Some(rest) = rest.trim_start().strip_prefix('=') else {
@@ -220,16 +247,34 @@ pub fn lock_sources(text: &str) -> Vec<LockSource> {
         if !valid_sha(sha) {
             continue;
         }
-        let url = left.split('?').next().unwrap_or("").to_string();
-        let source = LockSource {
-            url,
-            sha: sha.to_string(),
-        };
-        if !sources.contains(&source) {
-            sources.push(source);
-        }
-        if sources.len() >= MAX_SOURCES {
-            break;
+        let (url, query) = left.split_once('?').unwrap_or((left, ""));
+        let known = sources
+            .iter()
+            .position(|s| s.url == url && s.sha == sha && s.query == query);
+        match known.and_then(|at| sources.get_mut(at)) {
+            Some(source) => {
+                if !package.is_empty()
+                    && !source.packages.contains(&package)
+                    && source.packages.len() < MAX_PACKAGES
+                {
+                    source.packages.push(package.clone());
+                }
+            }
+            None => {
+                if sources.len() >= MAX_SOURCES {
+                    break;
+                }
+                sources.push(LockSource {
+                    url: url.to_string(),
+                    sha: sha.to_string(),
+                    query: query.to_string(),
+                    packages: if package.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![package.clone()]
+                    },
+                });
+            }
         }
     }
     sources

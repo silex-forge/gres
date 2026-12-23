@@ -485,6 +485,17 @@ source = "git+https://github.com/a/b#court"
     assert_eq!(sources[0].url, "https://github.com/silex-forge/gres");
     assert_eq!(sources[0].sha, SHA);
     assert_eq!(sources[1].sha, SHA2);
+    assert_eq!(sources[0].query, "tag=v0.4.1");
+    assert_eq!(sources[0].packages, ["gres-gpt"]);
+    assert_eq!(sources[1].query, format!("rev={SHA2}"));
+    // Plusieurs paquets d'une même source : une source, tous les noms.
+    let shared = format!(
+        "[[package]]\nname = \"a\"\nsource = \"git+https://x.org/r?rev={SHA}#{SHA}\"\n[[package]]\nname = \"b\"\nsource = \"git+https://x.org/r?rev={SHA}#{SHA}\"\n[[package]]\nname = \"c\"\nsource = \"git+https://x.org/r?tag=v1#{SHA}\"\n[[package]]\nname = \"d\"\nsource = \"git+https://x.org/r#{SHA}\"\n"
+    );
+    let found = cargo::lock_sources(&shared);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[0].packages, ["a", "b"]);
+    assert_eq!(found[2].query, "");
     assert!(cargo::lock_sources("source = \"git+").is_empty());
 }
 

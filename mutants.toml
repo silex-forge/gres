@@ -811,3 +811,15 @@ brique = "gres-dependances"
 fichier = "src/verify.rs"
 avant = "    if distinct.len() > 1 {"
 apres = "    if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/verify.rs"
+avant = "        if same.len() > 1 {"
+apres = "        if false {"
+
+[[mutant]]
+brique = "gres-dependances"
+fichier = "src/cargo.rs"
+avant = ".position(|s| s.url == url && s.sha == sha && s.query == query);"
+apres = ".position(|s| s.url == url && s.sha == sha);"
