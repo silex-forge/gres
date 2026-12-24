@@ -125,8 +125,34 @@ def is_host(package):
 STD_CORE = "rustc-std-workspace-core"
 
 
+STD_CORE_REQ = "^1.0.0"
+STD_CORE_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+# La seule version que Cargo.lock peut figer, et sa somme de contrôle.
+STD_CORE_LOCK = ("1.0.1", "aa9c45b374136f52f2d6311062c7146bff20fec063c3f5d46a410bd937746955")
+
+
 def is_std_core(dep):
-    return dep["name"] == STD_CORE and dep.get("optional") and dep.get("rename") == "core"
+    """Le `core` de `rustc-dep-of-std` : nom, renommage, facultatif,
+    dépendance normale, version et source du registre exactes."""
+    return (
+        dep["name"] == STD_CORE
+        and dep.get("optional")
+        and dep.get("rename") == "core"
+        and dep.get("kind") is None
+        and dep.get("req") == STD_CORE_REQ
+        and dep.get("source") == STD_CORE_SOURCE
+    )
+
+
+def check_std_core_lock(path="Cargo.lock"):
+    """Cargo.lock ne fige `rustc-std-workspace-core` qu'en une version, du
+    registre, avec la somme de contrôle connue."""
+    lock = tomllib.loads(pathlib.Path(path).read_text())
+    found = [p for p in lock.get("package", []) if p["name"] == STD_CORE]
+    wanted = [(STD_CORE_LOCK[0], STD_CORE_SOURCE, STD_CORE_LOCK[1])]
+    got = [(p.get("version"), p.get("source"), p.get("checksum")) for p in found]
+    if got and got != wanted:
+        fail(f"Cargo.lock : {STD_CORE} inattendu : {got}")
 
 
 def check_dependencies(name, package, allowed):
@@ -304,6 +330,7 @@ def main():
         fail(f"tranche impossible : {args.tranche}")
     config = load_config(ROOT / args.config)
     all_packages, config["dossier_cible"] = metadata()
+    check_std_core_lock(ROOT / "Cargo.lock")
     names = args.briques or sorted(all_packages)
     unknown = [n for n in names if n not in all_packages]
     if unknown:

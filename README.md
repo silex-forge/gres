@@ -51,7 +51,7 @@ Décision de l'utilisateur, à tenir pour toute brique :
 |---|---|---|
 | `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
 | `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. Repose sur `gres-crc32` et `gres-secu`. | aucune |
-| `gres-pty` | Pseudo-terminal de Silex sans le noyau : protocole d'un terminal et de ses processus (une trame par message de Basalte), lu comme une donnée hostile **dans les deux sens** ; discipline de ligne (mode canonique, écho, effacement UTF-8, d'un mot, de la ligne, fin de saisie, `^C` et `^\`, traductions, mode brut) ; clients, groupes, premier plan, meneur, taille, fermeture ; sans allocation, bornes écrites. Repose sur `gres-secu`. | aucune |
+| `gres-pty` | Pseudo-terminal de Silex sans le noyau : protocole d'un terminal et de ses processus (une trame par message de Basalte), lu comme une donnée hostile **dans les deux sens** ; discipline de ligne (mode canonique, écho, effacement UTF-8, d'un mot, de la ligne, fin de saisie, `^C` et `^\`, traductions, mode brut) ; clients, groupes attribués par le serveur, premier plan, meneur, quotas, taille, fermeture (modèle d'accès : `docs/gres-pty-acces.md`) ; saisie effacée après usage ; sans allocation, bornes écrites. Repose sur `gres-secu`. | aucune |
 | `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
 | `gres-banc` | Banc d'essai QEMU commun (brique de l'hôte, jamais embarquée) : OVMF, machine q35 sous KVM ou émulée, console série avec délai et motif attendu, moniteur (touches, souris, captures), image FAT de l'ESP, disque GPT d'essai pour NVMe. | aucune |
 | `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
@@ -124,8 +124,8 @@ protocole, et la discipline de ligne est appliquée **côté serveur**, à un
 seul endroit pour tous les processus qui partagent le terminal.
 
 - **`wire`** : une trame par message (au plus 256 octets : en-tête de 8,
-  données de 248 au plus). Demandes : `Attach(groupe)` (avec une poignée de
-  notification), `Detach`, `Write`, `Read(n)`, `GetAttr`, `SetAttr(quand,
+  données de 248 au plus). Demandes : `Attach(Own | New | Group(g))` (avec
+  une poignée de notification), `Detach`, `Write`, `Read(n)`, `GetAttr`, `SetAttr(quand,
   réglages)`, `GetWinsize`, `SetWinsize`, `GetForeground`,
   `SetForeground(groupe)`, `GetGroup` (le groupe du client, qu'un processus
   inscrit par son parent apprend ainsi). Réponses : `Done`, `Written`,
@@ -141,30 +141,44 @@ seul endroit pour tous les processus qui partagent le terminal.
   `ECHOE`, `ECHOK`, `ECHONL`, `ECHOCTL`, `NOFLSH`, `IEXTEN` ; `VINTR`,
   `VQUIT`, `VERASE`, `VKILL`, `VEOF`, `VWERASE`, `VMIN` (0 ou 1), `VTIME`
   (0). Effacer retire un caractère UTF-8 entier ; une tabulation effacée
-  ramène à sa colonne. Limite : un caractère large compte pour une colonne.
-- **`Session`** : au plus 32 clients. Un client s'inscrit par la poignée
-  reçue au lancement et reçoit une poignée à lui, d'étiquette `CLIENT_TAG |
-  génération | place` : le serveur le reconnaît à elle seule. Le premier
-  inscrit mène la session (seul à changer le premier plan) et met son
-  groupe au premier plan. Une lecture sans rien de prêt, ou hors du premier
-  plan, répond `Wait` : le client attend le bit `READY` de sa notification
+  ramène à sa colonne ; effacer un mot ou la ligne coûte un seul parcours,
+  quelle que soit la longueur. Ce qui passe au mode brut sans y entrer est
+  compté et sonne. Un octet tapé est mis à zéro dès qu'il est lu, effacé ou
+  jeté, et `Debug` ne montre aucun tampon. Limite : un caractère large
+  compte pour une colonne.
+- **`Session`** : au plus 32 clients, modèle d'accès écrit dans
+  [`docs/gres-pty-acces.md`](docs/gres-pty-acces.md). Un client est reconnu
+  à l'étiquette de sa poignée (`CLIENT_TAG | génération | place`), jamais à
+  ce qu'il déclare. La poignée de base n'inscrit qu'une fois, le meneur,
+  dans un groupe neuf au premier plan ; tout autre client est inscrit par
+  son parent, dans le groupe du parent, un groupe neuf, ou un groupe que le
+  parent a créé, et le serveur attribue les numéros. Hors du premier plan,
+  une lecture est refusée (`NotForeground`, comme `SIGTTIN`) ; réglages et
+  taille sont au premier plan et au meneur (comme `SIGTTOU`). Seul le
+  meneur change le premier plan, vers un groupe qui existe. Aucune
+  éviction : table pleine, `TooManyClients` ; chaque enfant direct du
+  meneur ouvre un compte de 16 places au plus (`Quota`). Le départ du
+  meneur ferme la session, sans nouveau meneur. Une lecture sans rien de
+  prêt répond `Wait` : le client attend le bit `READY` de sa notification
   (le serveur ne diffère jamais une réponse, Basalte n'en garde qu'une).
   `^C` et `^\` lèvent `INT` et `QUIT` au groupe de premier plan, un
   changement de taille `WINCH`, la fermeture `HUP` à tous (puis fin de
-  saisie, écritures refusées). Table pleine, l'inscription évince le client
-  le moins récemment servi hors du premier plan, jamais le meneur ; le
-  client évincé se réinscrit.
+  saisie, écritures et inscriptions refusées).
 - **Ce que l'hôte fait**, en effets et jamais en appel caché : répondre la
   trame de `Served`, et pour une inscription garder la notification reçue à
   sa place et joindre une poignée de l'étiquette dite (après avoir vidé
   `take_released` : fermer la notification de la place, révoquer
-  l'étiquette) ; notifier par `take_notifications` ; montrer à l'écran ce
+  l'étiquette) ; si la poignée ne peut pas être remise, `abort_attach` ;
+  après l'inscription du meneur (`Attached::leader`), révoquer l'étiquette
+  de base ; à la mort du meneur, `hang_up` ; notifier par `take_notifications` ; montrer à l'écran ce
   que `Screen` reçoit.
 
 Preuves : essais de chaque règle de la discipline, de chaque refus du
 protocole (trames tronquées, trop longues, codes inconnus, champs hors
 bornes), des clients (identité, meneur, premier plan, signaux, taille,
-fermeture, table pleine) ; trois campagnes (touches et lectures, octets au
+fermeture), du modèle d'accès (un travail d'arrière-plan ne vole pas la
+ligne du premier plan, n'évince personne, ne touche pas aux réglages ; le
+départ du meneur ferme la session) ; trois campagnes (touches et lectures, octets au
 hasard, clients hostiles) ; Miri ; mutants sans survivant ; une cible de
 fuzzing (`cargo run --release -p gres-pty --example fuzz -- <secondes>`)
 jouée par la porte.

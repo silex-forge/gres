@@ -43,12 +43,50 @@ pub enum When {
     Flush,
 }
 
+/// Le groupe d'une inscription (voir `docs/gres-pty-acces.md`) : le
+/// serveur attribue les numéros, le client ne fait que choisir parmi ce
+/// qu'il a le droit de demander.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    /// Le groupe du demandeur (par la poignée de base : le groupe neuf du
+    /// meneur).
+    Own,
+    /// Un groupe neuf, dont le demandeur devient le créateur.
+    New,
+    /// Un groupe que le demandeur a créé et qui a encore un membre.
+    Group(Group),
+}
+
+/// Argument de [`Join::Own`] ; celui de [`Join::New`] est [`JOIN_NEW`].
+const JOIN_OWN: u32 = 0;
+/// Argument de [`Join::New`] : jamais un numéro de groupe attribué.
+pub const JOIN_NEW: u32 = u32::MAX;
+
+impl Join {
+    const fn encode(self) -> u32 {
+        match self {
+            Self::Own => JOIN_OWN,
+            Self::New => JOIN_NEW,
+            Self::Group(g) => g.get(),
+        }
+    }
+
+    fn decode(arg: u32) -> Self {
+        match arg {
+            JOIN_NEW => Self::New,
+            _ => Group::new(arg).map_or(Self::Own, Self::Group),
+        }
+    }
+}
+
 /// Une demande d'un client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request<'a> {
-    /// S'inscrire au terminal dans le groupe donné (la poignée de
-    /// notification du client voyage à côté, dans le message).
-    Attach(Group),
+    /// Inscrire un client (la poignée de notification du nouveau client
+    /// voyage à côté, dans le message) : par la poignée de base, le meneur,
+    /// une seule fois ; par un client inscrit, un enfant. Réponse :
+    /// [`Reply::Group`], le groupe du nouveau client, avec sa poignée.
+    Attach(Join),
     /// Se retirer.
     Detach,
     /// Écrire 1 à [`DATA_MAX`] octets.
@@ -88,6 +126,15 @@ pub enum Refusal {
     HungUp = 5,
     /// Une valeur hors de ce que le serveur sait faire.
     Unsupported = 6,
+    /// Réservé au groupe de premier plan (lecture, équivalent de
+    /// `SIGTTIN`) ou au premier plan et au meneur (réglages et taille,
+    /// équivalent de `SIGTTOU`).
+    NotForeground = 7,
+    /// Groupe inconnu, ou que le demandeur n'a pas créé.
+    NoGroup = 8,
+    /// Le compte du demandeur a toutes ses places
+    /// ([`crate::session::ACCOUNT_MAX`]).
+    Quota = 9,
 }
 
 impl Refusal {
@@ -99,6 +146,9 @@ impl Refusal {
             4 => Self::NotLeader,
             5 => Self::HungUp,
             6 => Self::Unsupported,
+            7 => Self::NotForeground,
+            8 => Self::NoGroup,
+            9 => Self::Quota,
             _ => return None,
         })
     }
@@ -242,7 +292,7 @@ impl<'a> Request<'a> {
                 if !body.is_empty() {
                     return Err(WireError::Body);
                 }
-                Self::Attach(group(arg)?)
+                Self::Attach(Join::decode(arg))
             }
             code::DETACH => {
                 empty(body, arg)?;
@@ -308,13 +358,16 @@ impl<'a> Request<'a> {
     ///
     /// # Errors
     ///
-    /// [`WireError::Value`] pour une écriture vide ou de plus de
+    /// [`WireError::Value`] pour une inscription dans le groupe
+    /// [`JOIN_NEW`], une écriture vide ou de plus de
     /// [`DATA_MAX`] octets, ou une lecture de 0 ou de plus de
     /// [`DATA_MAX`] octets : ce que [`Request::decode`] refuserait.
     pub fn encode(&self, out: &mut [u8; FRAME_MAX]) -> Result<usize, WireError> {
         let mut scratch = [0u8; TERMIOS_BYTES];
         Ok(match *self {
-            Self::Attach(g) => put(out, code::ATTACH, g.get(), &[]),
+            // `Group(u32::MAX)` se lirait `New` : jamais un groupe attribué.
+            Self::Attach(Join::Group(g)) if g.get() == JOIN_NEW => return Err(WireError::Value),
+            Self::Attach(join) => put(out, code::ATTACH, join.encode(), &[]),
             Self::Detach => put(out, code::DETACH, 0, &[]),
             Self::Write(bytes) => {
                 if bytes.is_empty() || bytes.len() > DATA_MAX {
@@ -451,8 +504,8 @@ impl Reply<'_> {
             return true;
         }
         match *request {
-            Request::Attach(_)
-            | Request::Detach
+            Request::Attach(_) => matches!(self, Self::Group(_)),
+            Request::Detach
             | Request::SetAttr(..)
             | Request::SetWinsize(_)
             | Request::SetForeground(_) => matches!(self, Self::Done),

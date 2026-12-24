@@ -73,8 +73,31 @@ class Porte(unittest.TestCase):
         ):
             refused(self, porte.check_dependencies, "gres-x", bad, ["gres-"])
         std_core = {"name": "rustc-std-workspace-core", "path": None,
-                    "optional": True, "rename": "core"}
+                    "optional": True, "rename": "core", "kind": None,
+                    "req": "^1.0.0",
+                    "source": "registry+https://github.com/rust-lang/crates.io-index"}
         porte.check_dependencies("gres-x", package(deps=[std_core]), ["gres-"])
+        # Même nom et renommage, mais autre version, autre source, ou en
+        # dépendance d'essai.
+        for change in ({"req": "*"}, {"source": "git+https://example.org/core"},
+                       {"source": None}, {"kind": "dev"}):
+            bad = package(deps=[{**std_core, **change}])
+            refused(self, porte.check_dependencies, "gres-x", bad, ["gres-"])
+
+    def test_std_core_lock(self):
+        folder = scratch("verrou")
+        lock = folder / "Cargo.lock"
+        entry = ('[[package]]\nname = "rustc-std-workspace-core"\nversion = "{v}"\n'
+                 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                 'checksum = "{c}"\n')
+        good = porte.STD_CORE_LOCK
+        lock.write_text(entry.format(v=good[0], c=good[1]))
+        porte.check_std_core_lock(lock)
+        lock.write_text("version = 4\n")
+        porte.check_std_core_lock(lock)
+        for v, c in ((good[0], "00" * 32), ("1.0.2", good[1])):
+            lock.write_text(entry.format(v=v, c=c))
+            refused(self, porte.check_std_core_lock, lock)
 
     def test_headers(self):
         folder = scratch("en-tetes")

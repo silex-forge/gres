@@ -1,6 +1,6 @@
 //! Les clients d'un terminal : inscription, identité par étiquette,
 //! meneur, premier plan, lectures qui attendent, signaux du clavier,
-//! taille, fermeture, table pleine ; et une campagne de clients hostiles
+//! taille, fermeture (le modèle d'accès lui-même : `acces.rs`) ; et une campagne de clients hostiles
 //! (trames, étiquettes et poignées au hasard) qui ne fait jamais paniquer
 //! le serveur et ne le sort jamais de ses bornes.
 
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use gres_essai::campaign;
 use gres_pty::session::{CLIENT_TAG, CLIENTS_MAX};
-use gres_pty::wire::{FRAME_MAX, Refusal, Reply, Request, When};
+use gres_pty::wire::{FRAME_MAX, Join, Refusal, Reply, Request, When};
 use gres_pty::{Group, LocalFlags, Session, Termios, Winsize, bits};
 
 /// Le terminal tel que son hôte le servirait : notifications et places
@@ -83,14 +83,24 @@ impl Host {
         reply
     }
 
-    fn attach(&mut self, group: u32) -> (usize, u64) {
+    /// Une inscription par la poignée `via` (la base : le meneur).
+    fn attach(&mut self, via: u64, join: Join) -> (usize, u64) {
         let mut frame = [0u8; FRAME_MAX];
-        let n = Request::Attach(Group::new(group).unwrap())
-            .encode(&mut frame)
-            .unwrap();
-        let (reply, attached) = self.call_raw(BASE, &frame[..n], 1);
-        assert_eq!(Reply::decode(&reply), Ok(Reply::Done));
+        let n = Request::Attach(join).encode(&mut frame).unwrap();
+        let (reply, attached) = self.call_raw(via, &frame[..n], 1);
+        assert!(matches!(Reply::decode(&reply), Ok(Reply::Group(_))));
         attached.unwrap()
+    }
+
+    fn leader(&mut self) -> (usize, u64) {
+        self.attach(BASE, Join::Own)
+    }
+
+    fn group(&mut self, tag: u64) -> Group {
+        match reply(&self.call(tag, Request::GetGroup)) {
+            Reply::Group(g) => g,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn keys(&mut self, bytes: &[u8]) {
@@ -114,24 +124,24 @@ fn g(id: u32) -> Group {
 }
 
 #[test]
-fn the_first_client_leads_and_is_in_the_foreground() {
+fn the_leader_gets_a_new_group_in_the_foreground() {
     let mut h = Host::new();
-    let (slot, tag) = h.attach(10);
+    let (slot, tag) = h.leader();
     assert!(tag & CLIENT_TAG != 0);
     assert_eq!(h.s.leader(), Some(slot));
-    assert_eq!(h.s.foreground(), Some(g(10)));
+    let lead_group = h.group(tag);
+    assert_eq!(h.s.foreground(), Some(lead_group));
     assert_eq!(
         reply(&h.call(tag, Request::GetForeground)),
-        Reply::Foreground(Some(g(10)))
+        Reply::Foreground(Some(lead_group))
     );
-    let (other, other_tag) = h.attach(20);
+    let (other, other_tag) = h.attach(tag, Join::New);
     assert_ne!(other, slot);
-    assert_eq!(
-        reply(&h.call(other_tag, Request::GetGroup)),
-        Reply::Group(g(20))
-    );
+    assert_ne!(h.group(other_tag), lead_group, "groupe neuf");
+    let (_, same) = h.attach(tag, Join::Own);
+    assert_eq!(h.group(same), lead_group);
     assert_eq!(h.s.leader(), Some(slot), "le meneur reste");
-    assert_eq!(h.s.foreground(), Some(g(10)));
+    assert_eq!(h.s.foreground(), Some(lead_group));
 }
 
 #[test]
@@ -152,13 +162,13 @@ fn only_attach_comes_through_the_base_handle() {
 fn handles_must_match_the_request() {
     let mut h = Host::new();
     let mut frame = [0u8; FRAME_MAX];
-    let n = Request::Attach(g(1)).encode(&mut frame).unwrap();
+    let n = Request::Attach(Join::Own).encode(&mut frame).unwrap();
     for handles in [0, 2, 4] {
         let (r, attached) = h.call_raw(BASE, &frame[..n], handles);
         assert_eq!(reply(&r), Reply::Refused(Refusal::BadRequest));
         assert!(attached.is_none());
     }
-    let (_, tag) = h.attach(1);
+    let (_, tag) = h.leader();
     let n = Request::Write(b"x").encode(&mut frame).unwrap();
     let (r, _) = h.call_raw(tag, &frame[..n], 1);
     assert_eq!(reply(&r), Reply::Refused(Refusal::BadRequest));
@@ -169,7 +179,7 @@ fn handles_must_match_the_request() {
 #[test]
 fn writes_are_translated_to_the_screen() {
     let mut h = Host::new();
-    let (_, tag) = h.attach(1);
+    let (_, tag) = h.leader();
     assert_eq!(
         reply(&h.call(tag, Request::Write(b"a\nb"))),
         Reply::Written(3)
@@ -180,7 +190,7 @@ fn writes_are_translated_to_the_screen() {
 #[test]
 fn a_read_waits_then_is_woken_by_a_line() {
     let mut h = Host::new();
-    let (slot, tag) = h.attach(1);
+    let (slot, tag) = h.leader();
     assert_eq!(reply(&h.call(tag, Request::Read(100))), Reply::Wait);
     h.keys(b"hi");
     assert_eq!(h.note(slot), 0, "ligne pas finie");
@@ -194,39 +204,57 @@ fn a_read_waits_then_is_woken_by_a_line() {
 }
 
 #[test]
-fn background_reads_wait_for_the_foreground() {
+fn the_foreground_moves_and_reads_follow_it() {
     let mut h = Host::new();
-    let (lead, lead_tag) = h.attach(1);
-    let (bg, bg_tag) = h.attach(2);
-    assert_eq!(reply(&h.call(bg_tag, Request::Read(10))), Reply::Wait);
+    let (lead, lead_tag) = h.leader();
+    let (bg, bg_tag) = h.attach(lead_tag, Join::New);
+    let bg_group = h.group(bg_tag);
+    assert_eq!(
+        reply(&h.call(bg_tag, Request::Read(10))),
+        Reply::Refused(Refusal::NotForeground)
+    );
     assert_eq!(reply(&h.call(lead_tag, Request::Read(10))), Reply::Wait);
     h.keys(b"x\r");
     assert_eq!(h.note(lead), bits::READY);
     assert_eq!(h.note(bg), 0, "hors du premier plan : rien");
     // Seul le meneur change le premier plan.
     assert_eq!(
-        reply(&h.call(bg_tag, Request::SetForeground(g(2)))),
+        reply(&h.call(bg_tag, Request::SetForeground(bg_group))),
         Reply::Refused(Refusal::NotLeader)
     );
     assert_eq!(
-        reply(&h.call(lead_tag, Request::SetForeground(g(2)))),
-        Reply::Done
-    );
-    assert_eq!(h.note(bg), bits::READY, "le nouveau premier plan redemande");
-    assert_eq!(
-        reply(&h.call(bg_tag, Request::Read(10))),
+        reply(&h.call(lead_tag, Request::Read(10))),
         Reply::Data(b"x\n")
     );
     assert_eq!(reply(&h.call(lead_tag, Request::Read(10))), Reply::Wait);
+    assert_eq!(
+        reply(&h.call(lead_tag, Request::SetForeground(bg_group))),
+        Reply::Done
+    );
+    assert_eq!(
+        h.note(lead),
+        bits::READY,
+        "la lecture en attente redemande, et reçoit son refus"
+    );
+    assert_eq!(
+        reply(&h.call(lead_tag, Request::Read(10))),
+        Reply::Refused(Refusal::NotForeground)
+    );
+    h.keys(b"y\r");
+    assert_eq!(
+        reply(&h.call(bg_tag, Request::Read(10))),
+        Reply::Data(b"y\n")
+    );
 }
 
 #[test]
 fn keyboard_signals_go_to_the_foreground_group_only() {
     let mut h = Host::new();
-    let (lead, lead_tag) = h.attach(1);
-    let (child, _) = h.attach(5);
-    let (sibling, _) = h.attach(5);
-    h.call(lead_tag, Request::SetForeground(g(5)));
+    let (lead, lead_tag) = h.leader();
+    let (child, child_tag) = h.attach(lead_tag, Join::New);
+    let job = h.group(child_tag);
+    let (sibling, _) = h.attach(lead_tag, Join::Group(job));
+    h.call(lead_tag, Request::SetForeground(job));
     h.notes.clear();
     h.keys(&[0x03]);
     assert_eq!(h.note(child), bits::INT);
@@ -240,7 +268,7 @@ fn keyboard_signals_go_to_the_foreground_group_only() {
 #[test]
 fn resize_signals_winch_once() {
     let mut h = Host::new();
-    let (slot, tag) = h.attach(1);
+    let (slot, tag) = h.leader();
     let size = Winsize {
         rows: 40,
         cols: 100,
@@ -265,8 +293,8 @@ fn resize_signals_winch_once() {
 #[test]
 fn settings_are_shared_by_all_clients() {
     let mut h = Host::new();
-    let (_, a) = h.attach(1);
-    let (_, b) = h.attach(1);
+    let (_, a) = h.leader();
+    let (_, b) = h.attach(a, Join::Own);
     let mut raw = Termios::DEFAULT;
     raw.lflag = raw.lflag.without(LocalFlags::ICANON.with(LocalFlags::ECHO));
     assert_eq!(
@@ -281,7 +309,7 @@ fn settings_are_shared_by_all_clients() {
 #[test]
 fn switching_to_raw_wakes_a_reader_of_a_partial_line() {
     let mut h = Host::new();
-    let (slot, tag) = h.attach(1);
+    let (slot, tag) = h.leader();
     h.keys(b"half");
     assert_eq!(reply(&h.call(tag, Request::Read(10))), Reply::Wait);
     let mut raw = Termios::DEFAULT;
@@ -293,8 +321,8 @@ fn switching_to_raw_wakes_a_reader_of_a_partial_line() {
 #[test]
 fn hang_up_tells_everyone_and_ends_reads() {
     let mut h = Host::new();
-    let (a, a_tag) = h.attach(1);
-    let (b, _) = h.attach(2);
+    let (a, a_tag) = h.leader();
+    let (b, _) = h.attach(a_tag, Join::New);
     h.s.hang_up();
     h.drain();
     assert_eq!(h.note(a), bits::HUP | bits::READY);
@@ -305,8 +333,8 @@ fn hang_up_tells_everyone_and_ends_reads() {
         Reply::Refused(Refusal::HungUp)
     );
     let mut frame = [0u8; FRAME_MAX];
-    let n = Request::Attach(g(3)).encode(&mut frame).unwrap();
-    let (r, attached) = h.call_raw(BASE, &frame[..n], 1);
+    let n = Request::Attach(Join::Own).encode(&mut frame).unwrap();
+    let (r, attached) = h.call_raw(a_tag, &frame[..n], 1);
     assert_eq!(reply(&r), Reply::Refused(Refusal::HungUp));
     assert!(attached.is_none());
 }
@@ -314,64 +342,34 @@ fn hang_up_tells_everyone_and_ends_reads() {
 #[test]
 fn detach_releases_the_slot_and_its_tag() {
     let mut h = Host::new();
-    let (lead, lead_tag) = h.attach(1);
-    assert_eq!(reply(&h.call(lead_tag, Request::Detach)), Reply::Done);
-    assert_eq!(h.released, [(lead, lead_tag)]);
-    assert_eq!(h.s.leader(), None);
+    let (_, lead_tag) = h.leader();
+    let (child, child_tag) = h.attach(lead_tag, Join::Own);
+    assert_eq!(reply(&h.call(child_tag, Request::Detach)), Reply::Done);
+    assert_eq!(h.released, [(child, child_tag)]);
+    assert!(
+        !h.s.discipline().hung_up(),
+        "un enfant part, la session reste"
+    );
     assert_eq!(
-        reply(&h.call(lead_tag, Request::GetAttr)),
+        reply(&h.call(child_tag, Request::GetAttr)),
         Reply::Refused(Refusal::NotAttached)
     );
-    // La place revient avec une autre étiquette ; le suivant mène.
-    let (again, tag) = h.attach(1);
-    assert_eq!(again, lead);
-    assert_ne!(tag, lead_tag);
-    assert_eq!(h.s.leader(), Some(again));
-}
-
-#[test]
-fn a_full_table_evicts_the_oldest_background_client_never_the_leader() {
-    let mut h = Host::new();
-    let (lead, lead_tag) = h.attach(1);
-    let (fg, fg_tag) = h.attach(1);
-    let mut tags = Vec::new();
-    for _ in 2..CLIENTS_MAX {
-        tags.push(h.attach(9));
-    }
-    assert_eq!(h.s.clients(), CLIENTS_MAX);
-    // Les plus anciens servis : le meneur, puis celui du premier plan.
-    let (slot, _) = h.attach(9);
-    assert_eq!(h.s.clients(), CLIENTS_MAX);
-    assert_eq!(h.released.len(), 1);
-    let (evicted, evicted_tag) = h.released[0];
+    // La place revient avec une autre étiquette.
+    let (again, tag) = h.attach(lead_tag, Join::Own);
+    assert_eq!(again, child);
+    assert_ne!(tag, child_tag);
+    // L'ancienne étiquette ne nomme pas le nouveau client de la place.
     assert_eq!(
-        (evicted, evicted_tag),
-        tags[0],
-        "le plus ancien hors du premier plan"
-    );
-    assert_eq!(slot, evicted);
-    assert_eq!(
-        reply(&h.call(evicted_tag, Request::GetAttr)),
+        reply(&h.call(child_tag, Request::GetAttr)),
         Reply::Refused(Refusal::NotAttached)
     );
+    let forged = CLIENT_TAG | again as u64;
+    assert_ne!(forged, tag);
     assert_eq!(
-        reply(&h.call(lead_tag, Request::GetAttr)),
-        Reply::Attr(Termios::DEFAULT)
+        reply(&h.call(forged, Request::Write(b"x"))),
+        Reply::Refused(Refusal::NotAttached),
+        "la place seule ne suffit pas"
     );
-    assert_eq!(
-        reply(&h.call(fg_tag, Request::GetAttr)),
-        Reply::Attr(Termios::DEFAULT)
-    );
-    // Une avalanche d'inscriptions n'évince jamais le meneur.
-    for _ in 0..3 * CLIENTS_MAX {
-        h.attach(1);
-    }
-    assert_eq!(h.s.leader(), Some(lead));
-    assert_eq!(
-        reply(&h.call(lead_tag, Request::GetAttr)),
-        Reply::Attr(Termios::DEFAULT)
-    );
-    let _ = fg;
 }
 
 #[test]
@@ -402,8 +400,12 @@ fn hostile_clients_never_break_the_server() {
                 }
                 1 => {
                     let mut frame = [0u8; FRAME_MAX];
-                    let group = Group::new(1 + rng.below(4) as u32).unwrap();
-                    let n = Request::Attach(group).encode(&mut frame).unwrap();
+                    let join = match rng.index(3) {
+                        0 => Join::Own,
+                        1 => Join::New,
+                        _ => Join::Group(g(1 + rng.below(6) as u32)),
+                    };
+                    let n = Request::Attach(join).encode(&mut frame).unwrap();
                     let (_, attached) = h.call_raw(tag, &frame[..n], 1);
                     if let Some((_, t)) = attached {
                         tags.push(t);
@@ -414,7 +416,7 @@ fn hostile_clients_never_break_the_server() {
                     let request = match rng.index(6) {
                         0 => Request::Read(1 + rng.below(248) as u16),
                         1 => Request::Write(b"out\n"),
-                        2 => Request::SetForeground(Group::new(1 + rng.below(4) as u32).unwrap()),
+                        2 => Request::SetForeground(g(1 + rng.below(6) as u32)),
                         3 => Request::Detach,
                         4 => {
                             let mut t = Termios::DEFAULT;

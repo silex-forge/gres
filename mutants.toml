@@ -877,12 +877,6 @@ apres = '''cc.get(cc::VMIN) == Some(&1)'''
 [[mutant]]
 brique = "gres-pty"
 fichier = "src/session.rs"
-avant = '''if client.group == group && client.waiting {'''
-apres = '''if client.waiting {'''
-
-[[mutant]]
-brique = "gres-pty"
-fichier = "src/session.rs"
 avant = '''Reply::Refused(Refusal::NotLeader)'''
 apres = '''Reply::Done'''
 
@@ -895,8 +889,58 @@ apres = '''let wants = handles;'''
 [[mutant]]
 brique = "gres-pty"
 fichier = "src/session.rs"
-avant = '''.filter(|&(slot, _)| Some(slot) != self.leader)'''
-apres = '''.filter(|_| true)'''
+avant = '''                if !created {
+                    return Err(Refusal::NoGroup);
+                }'''
+apres = '''                let _ = created;'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''            if used >= ACCOUNT_MAX {'''
+apres = '''            if used > CLIENTS_MAX {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''        if self.led {
+            return Err(Refusal::NotAttached);
+        }'''
+apres = ''''''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''                if leads {
+                    self.hang_up();
+                }'''
+apres = ''''''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''Request::SetAttr(..) | Request::SetWinsize(_) if !(leads || foreground) => {'''
+apres = '''Request::SetAttr(..) | Request::SetWinsize(_) if false => {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''            Request::SetForeground(target) if !self.has_member(target) => {'''
+apres = '''            Request::SetForeground(target) if false && !self.has_member(target) => {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''        if let Some(gone) = self.line.get_mut(keep..self.line_len) {
+            wipe(gone);
+        }'''
+apres = ''''''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/discipline.rs"
+avant = '''.map(|slot| core::mem::replace(slot, zero));'''
+apres = '''.map(|slot| *slot);'''
 
 [[mutant]]
 brique = "gres-pty"
@@ -907,8 +951,11 @@ apres = '''Some(slot)'''
 [[mutant]]
 brique = "gres-pty"
 fichier = "src/session.rs"
-avant = '''return wait(self);'''
-apres = '''return Reply::Wait;'''
+avant = '''            return Reply::Refused(Refusal::NotForeground);
+        }
+        let Some(buffer)'''
+apres = '''        }
+        let Some(buffer)'''
 
 [[mutant]]
 brique = "gres-pty"

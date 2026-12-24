@@ -14,7 +14,7 @@
 
 use gres_essai::{campaign, hostile};
 use gres_pty::wire::{
-    DATA_MAX, FRAME_MAX, HEADER, Refusal, Reply, Request, VERSION, When, WireError,
+    DATA_MAX, FRAME_MAX, HEADER, Join, Refusal, Reply, Request, VERSION, When, WireError,
 };
 use gres_pty::{Group, LocalFlags, Termios, Winsize, cc};
 
@@ -34,8 +34,10 @@ fn requests(data: &[u8]) -> Vec<Request<'_>> {
     raw.lflag = raw.lflag.without(LocalFlags::ICANON);
     raw.cc[cc::VMIN] = 0;
     vec![
-        Request::Attach(group(7)),
-        Request::Attach(group(u32::MAX)),
+        Request::Attach(Join::Group(group(7))),
+        Request::Attach(Join::Group(group(u32::MAX - 1))),
+        Request::Attach(Join::Own),
+        Request::Attach(Join::New),
         Request::Detach,
         Request::Write(&data[..1]),
         Request::Write(data),
@@ -73,6 +75,9 @@ fn replies(data: &[u8]) -> Vec<Reply<'_>> {
         Reply::Refused(Refusal::NotLeader),
         Reply::Refused(Refusal::HungUp),
         Reply::Refused(Refusal::Unsupported),
+        Reply::Refused(Refusal::NotForeground),
+        Reply::Refused(Refusal::NoGroup),
+        Reply::Refused(Refusal::Quota),
     ]
 }
 
@@ -213,8 +218,23 @@ fn frame(op: u8, arg: u32, body: &[u8]) -> Vec<u8> {
 
 #[test]
 fn fields_out_of_bounds_are_refused() {
-    // Groupe nul, lectures de 0 ou de plus que DATA_MAX, écriture vide.
-    assert_eq!(Request::decode(&frame(0x01, 0, &[])), Err(WireError::Value));
+    // Inscription : 0 et `u32::MAX` sont `Own` et `New`, tout argument
+    // est lisible ; groupe nul au premier plan, lectures de 0 ou de plus
+    // que DATA_MAX, écriture vide.
+    assert_eq!(
+        Request::decode(&frame(0x01, 0, &[])),
+        Ok(Request::Attach(Join::Own))
+    );
+    assert_eq!(
+        Request::decode(&frame(0x01, u32::MAX, &[])),
+        Ok(Request::Attach(Join::New))
+    );
+    let mut out = [0u8; FRAME_MAX];
+    assert_eq!(
+        Request::Attach(Join::Group(Group::new(u32::MAX).unwrap())).encode(&mut out),
+        Err(WireError::Value),
+        "se lirait New"
+    );
     assert_eq!(Request::decode(&frame(0x0A, 0, &[])), Err(WireError::Value));
     assert_eq!(Request::decode(&frame(0x04, 0, &[])), Err(WireError::Value));
     assert_eq!(
@@ -267,7 +287,7 @@ fn fields_out_of_bounds_are_refused() {
     );
     assert_eq!(Request::decode(&frame(0x0B, 1, &[])), Err(WireError::Value));
     assert_eq!(Reply::decode(&frame(0xFF, 0, &[])), Err(WireError::Value));
-    assert_eq!(Reply::decode(&frame(0xFF, 7, &[])), Err(WireError::Value));
+    assert_eq!(Reply::decode(&frame(0xFF, 10, &[])), Err(WireError::Value));
     assert_eq!(Reply::decode(&frame(0x81, 0, &[1])), Err(WireError::Body));
     assert_eq!(Reply::decode(&frame(0x83, 1, &[])), Err(WireError::Value));
     assert_eq!(

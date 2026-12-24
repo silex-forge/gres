@@ -32,7 +32,7 @@ impl Tty {
 
     fn with(termios: Termios) -> Self {
         let mut tty = Self::new();
-        tty.d.set_termios(termios, When::Now);
+        tty.d.set_termios(termios, When::Now, &mut |_: &[u8]| {});
         tty
     }
 
@@ -125,9 +125,77 @@ fn erasing_a_tab_goes_back_to_the_column_before_it() {
     tty.keys(b"ab\t");
     tty.shown();
     tty.keys(&[0x7F]);
-    // « $ ab » finit colonne 4, la tabulation menait colonne 8.
-    assert_eq!(tty.shown(), b"\x08\x08\x08\x08");
+    // « $ ab » finit colonne 4, la tabulation menait colonne 8 : quatre
+    // colonnes effacées.
+    assert_eq!(tty.shown(), b"\x08 \x08".repeat(4));
     assert_eq!(tty.d.line(), b"ab");
+}
+
+#[test]
+fn erasing_a_tab_counts_from_where_the_output_left_the_cursor() {
+    let mut tty = Tty::new();
+    // La sortie laisse le curseur colonne 8 ; la tabulation tapée mène à 16.
+    tty.d.write(b"abc\t", &mut |_: &[u8]| {});
+    tty.keys(b"\t");
+    tty.shown();
+    tty.keys(&[0x7F]);
+    assert_eq!(tty.shown(), b"\x08 \x08".repeat(8));
+}
+
+#[test]
+fn erasing_a_long_line_of_tabs_costs_one_pass() {
+    let mut tty = Tty::new();
+    let tabs = vec![b'\t'; LINE_MAX - 2];
+    tty.keys(&tabs);
+    tty.shown();
+    tty.keys(&[0x15]);
+    assert_eq!(tty.d.line(), b"");
+    // Huit colonnes par tabulation, saturées à `u16::MAX` : la sortie est
+    // bornée par la largeur, pas par le carré de la ligne.
+    assert!(tty.shown().len() <= 3 * usize::from(u16::MAX));
+    // Mot effacé : la même ligne, d'un coup.
+    let tabs = &tabs[..LINE_MAX - 5];
+    tty.keys(tabs);
+    tty.keys(b"mot");
+    tty.shown();
+    tty.keys(&[0x17]);
+    assert_eq!(tty.d.line(), tabs);
+    assert_eq!(tty.shown(), b"\x08 \x08".repeat(3));
+}
+
+#[test]
+fn switching_to_raw_with_a_full_queue_counts_what_is_lost() {
+    let mut tty = Tty::new();
+    // La saisie prête presque pleine : deux lignes de 4095 octets.
+    let line = [b'x'; LINE_MAX - 1];
+    for _ in 0..2 {
+        tty.keys(&line[..LINE_MAX - 2]);
+        tty.keys(b"\r");
+    }
+    tty.keys(&[0x04]);
+    tty.keys(b"reste de la ligne");
+    let before = tty.d.dropped();
+    tty.shown();
+    tty.d.set_termios(raw(), When::Now, &mut |b: &[u8]| {
+        tty.shown.extend_from_slice(b)
+    });
+    let free = INPUT_MAX - 2 * (LINE_MAX - 1);
+    let lost = "reste de la ligne".len().saturating_sub(free);
+    // La fin de saisie en attente est perdue aussi.
+    assert_eq!(tty.d.dropped() - before, (lost + 1) as u64);
+    assert_eq!(tty.shown(), b"\x07", "la cloche sonne");
+    assert!(tty.d.consistent());
+}
+
+#[test]
+fn read_bytes_are_wiped_from_the_queue_and_debug_shows_none() {
+    let mut tty = Tty::new();
+    tty.keys(b"secret\r");
+    let mut out = [0u8; 16];
+    tty.d.read(&mut out);
+    let shown = format!("{:?}", tty.d);
+    assert!(!shown.contains("115"), "aucun octet de saisie : {shown}");
+    assert!(!shown.contains("secret"));
 }
 
 #[test]
@@ -277,7 +345,7 @@ fn raw_mode_reads_what_is_there() {
     assert_eq!(tty.read(10).unwrap(), b"A");
     let mut t = raw();
     t.cc[cc::VMIN] = 0;
-    tty.d.set_termios(t, When::Now);
+    tty.d.set_termios(t, When::Now, &mut |_: &[u8]| {});
     assert_eq!(tty.read(10).unwrap(), b"", "VMIN 0 : rien, tout de suite");
     // ^D et DEL ne sont rien de spécial en mode brut.
     tty.keys(&[0x04, 0x7F]);
@@ -290,15 +358,16 @@ fn raw_mode_reads_what_is_there() {
 fn switching_modes_keeps_the_input() {
     let mut tty = Tty::new();
     tty.keys(b"done\rhalf");
-    tty.d.set_termios(raw(), When::Now);
+    tty.d.set_termios(raw(), When::Now, &mut |_: &[u8]| {});
     assert!(tty.d.consistent());
     assert_eq!(tty.read(100).unwrap(), b"done\nhalf");
     tty.keys(b"xy");
-    tty.d.set_termios(Termios::DEFAULT, When::Now);
+    tty.d
+        .set_termios(Termios::DEFAULT, When::Now, &mut |_: &[u8]| {});
     assert!(tty.d.consistent());
     assert_eq!(tty.read(100).unwrap(), b"xy", "devenu une ligne");
     tty.keys(b"zz");
-    tty.d.set_termios(raw(), When::Flush);
+    tty.d.set_termios(raw(), When::Flush, &mut |_: &[u8]| {});
     assert_eq!(tty.read(100), Err(Read::Wait), "TCSAFLUSH jette");
 }
 
@@ -387,7 +456,11 @@ fn random_keys_and_reads_keep_the_invariants() {
                 0 => {
                     let t = random_termios(rng);
                     was_raw |= !t.lflag.contains(LocalFlags::ICANON);
-                    d.set_termios(t, rng.pick(&[When::Now, When::Drain, When::Flush]));
+                    d.set_termios(
+                        t,
+                        rng.pick(&[When::Now, When::Drain, When::Flush]),
+                        &mut |_: &[u8]| {},
+                    );
                 }
                 1 => {
                     let mut out = vec![0u8; rng.index(300)];

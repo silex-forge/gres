@@ -10,14 +10,18 @@
 //!   (ou fins de saisie) en attente ; une ligne qui n'y entre pas reste en
 //!   édition, la cloche sonne ; en mode brut, l'octet de trop est perdu,
 //!   sans cloche, et compté ([`Discipline::dropped`]) ;
-//! - aucun travail sans borne : une touche coûte au plus un parcours de la
-//!   ligne en cours.
+//! - aucun travail sans borne : une touche coûte au plus deux parcours de
+//!   la ligne en cours (effacer un mot ou la ligne entière compris).
+//!
+//! Ce qui a été tapé ne reste pas en mémoire plus que nécessaire : un
+//! octet lu, effacé, jeté ou passé d'un tampon à l'autre est mis à zéro
+//! là où il était, et `Debug` ne montre aucun tampon.
 //!
 //! Le texte est pris comme de l'UTF-8 (`IUTF8` toujours) : effacer retire
 //! un caractère entier. Un caractère large (deux colonnes) est compté pour
 //! une : son effacement visible laisse une colonne, limite connue.
 
-use crate::{InputFlags, LocalFlags, OutputFlags, Termios, bits, cc, wire::When};
+use crate::{InputFlags, LocalFlags, OutputFlags, Termios, bits, cc, wipe, wire::When};
 
 /// Octets de la ligne en édition, fin de ligne comprise.
 pub const LINE_MAX: usize = 4096;
@@ -69,12 +73,14 @@ pub enum Read {
     Wait,
 }
 
-/// File circulaire de taille fixe (puissance de deux).
-#[derive(Debug, Clone)]
+/// File circulaire de taille fixe (puissance de deux) ; une place vidée
+/// reprend la valeur `zero`.
+#[derive(Clone)]
 struct Ring<T: Copy, const N: usize> {
     items: [T; N],
     head: usize,
     len: usize,
+    zero: T,
 }
 
 impl<T: Copy, const N: usize> Ring<T, N> {
@@ -83,6 +89,7 @@ impl<T: Copy, const N: usize> Ring<T, N> {
             items: [zero; N],
             head: 0,
             len: 0,
+            zero,
         }
     }
 
@@ -119,20 +126,33 @@ impl<T: Copy, const N: usize> Ring<T, N> {
         if self.len == 0 {
             return None;
         }
-        let item = self.items.get(Self::mask(self.head)).copied();
+        let zero = self.zero;
+        let item = self
+            .items
+            .get_mut(Self::mask(self.head))
+            .map(|slot| core::mem::replace(slot, zero));
         self.head = Self::mask(self.head.wrapping_add(1));
         self.len = self.len.saturating_sub(1);
         item
     }
 
     fn clear(&mut self) {
+        while self.pop().is_some() {}
+        self.head = 0;
+    }
+}
+
+impl<const N: usize> Ring<u8, N> {
+    /// Tout le tampon à zéro (fin de vie).
+    fn wipe(&mut self) {
+        wipe(&mut self.items);
         self.head = 0;
         self.len = 0;
     }
 }
 
-/// La discipline de ligne d'un terminal.
-#[derive(Debug, Clone)]
+/// La discipline de ligne d'un terminal. Ni `Clone`, ni `Debug` des
+/// tampons ; ils sont effacés à la fin de vie.
 pub struct Discipline {
     termios: Termios,
     line: [u8; LINE_MAX],
@@ -152,6 +172,26 @@ pub struct Discipline {
 impl Default for Discipline {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl core::fmt::Debug for Discipline {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Discipline")
+            .field("termios", &self.termios)
+            .field("line_len", &self.line_len)
+            .field("pending", &self.ready.len)
+            .field("lines", &self.lines.len)
+            .field("dropped", &self.dropped)
+            .field("hung", &self.hung)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Discipline {
+    fn drop(&mut self) {
+        wipe(&mut self.line);
+        self.ready.wipe();
     }
 }
 
@@ -192,7 +232,9 @@ impl Discipline {
         self.termios
     }
 
-    /// Octets de saisie perdus en mode brut, tampon plein.
+    /// Saisie perdue : octets refusés en mode brut (tampon plein), fin de
+    /// ligne qui n'entre pas dans la saisie prête et fins de saisie en
+    /// attente au passage en mode brut.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
         self.dropped
@@ -232,9 +274,12 @@ impl Discipline {
     }
 
     /// Change les réglages (`tcsetattr`). La ligne en édition devient
-    /// lisible au passage en mode brut ; la saisie prête devient une ligne
-    /// au passage en mode canonique ; [`When::Flush`] jette la saisie.
-    pub fn set_termios(&mut self, termios: Termios, when: When) {
+    /// lisible au passage en mode brut (ce qui n'entre pas dans la saisie
+    /// prête, et les fins de saisie en attente, sont perdus, comptés dans
+    /// [`Discipline::dropped`], et la cloche sonne) ; la saisie prête
+    /// devient une ligne au passage en mode canonique ; [`When::Flush`]
+    /// jette la saisie.
+    pub fn set_termios(&mut self, termios: Termios, when: When, screen: &mut impl Screen) {
         let was = self.canonical();
         self.termios = termios;
         if when == When::Flush {
@@ -247,8 +292,17 @@ impl Discipline {
                 for &byte in self.line.get(..n).unwrap_or(&[]) {
                     self.ready.push(byte);
                 }
-                self.line_len = 0;
-                self.lines.clear();
+                let mut lost = self.line_len.saturating_sub(n);
+                while let Some(len) = self.lines.pop() {
+                    lost = lost.saturating_add(usize::from(len == 0));
+                }
+                self.clear_line();
+                if lost > 0 {
+                    self.dropped = self
+                        .dropped
+                        .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
+                    self.emit(BELL, screen);
+                }
             }
             (false, true) => {
                 self.lines.clear();
@@ -264,7 +318,7 @@ impl Discipline {
 
     /// Jette la saisie : ligne en édition et saisie prête.
     pub fn flush_input(&mut self) {
-        self.line_len = 0;
+        self.clear_line();
         self.ready.clear();
         self.lines.clear();
     }
@@ -336,21 +390,24 @@ impl Discipline {
             return Input::Edited;
         }
         if control(cc::VWERASE) && self.local(LocalFlags::IEXTEN) {
-            while self.line().last().is_some_and(|&b| is_blank(b)) {
-                self.erase(screen);
-            }
-            while self.line().last().is_some_and(|&b| !is_blank(b)) {
-                self.erase(screen);
-            }
+            let line = self.line();
+            let word = line
+                .len()
+                .saturating_sub(line.iter().rev().take_while(|&&b| is_blank(b)).count());
+            let start = line
+                .get(..word)
+                .unwrap_or(&[])
+                .iter()
+                .rposition(|&b| is_blank(b))
+                .map_or(0, |at| at.saturating_add(1));
+            self.erase_to(start, screen);
             return Input::Edited;
         }
         if control(cc::VKILL) {
             if self.local(LocalFlags::ECHO) && self.local(LocalFlags::ECHOE) {
-                while self.line_len > 0 {
-                    self.erase(screen);
-                }
+                self.erase_to(0, screen);
             } else {
-                self.line_len = 0;
+                self.clear_line();
                 if self.local(LocalFlags::ECHO) {
                     self.echo(byte, screen);
                     if self.local(LocalFlags::ECHOK) {
@@ -424,47 +481,56 @@ impl Discipline {
         // `line_len` ≤ LINE_MAX ≤ u16::MAX (assertion plus haut).
         self.lines
             .push(u16::try_from(self.line_len).unwrap_or(u16::MAX));
-        self.line_len = 0;
+        self.clear_line();
         true
     }
 
-    /// Efface le dernier caractère de la ligne, et le montre.
+    /// La ligne en édition vidée, ses octets effacés.
+    fn clear_line(&mut self) {
+        if let Some(used) = self.line.get_mut(..self.line_len) {
+            wipe(used);
+        }
+        self.line_len = 0;
+    }
+
+    /// Efface le dernier caractère de la ligne (UTF-8 entier), et le montre.
     fn erase(&mut self, screen: &mut impl Screen) {
-        let Some(&last) = self.line().last() else {
-            return;
-        };
-        // Un caractère entier : les octets de suite, puis l'octet de tête.
-        let mut start = self.line_len;
-        while start > 0 {
-            start = start.saturating_sub(1);
-            if !self.line.get(start).copied().is_some_and(is_continuation) {
-                break;
-            }
-        }
-        let first = self.line.get(start).copied().unwrap_or(last);
-        self.line_len = start;
-        if !(self.local(LocalFlags::ECHO) && self.local(LocalFlags::ECHOE)) {
+        let line = self.line();
+        let start = line.iter().rposition(|&b| !is_continuation(b)).unwrap_or(0);
+        self.erase_to(start, screen);
+    }
+
+    /// Ne garde que les `keep` premiers octets de la ligne, efface les
+    /// autres, et le montre (`ECHO` et `ECHOE`) : autant de « recul,
+    /// espace, recul » que de colonnes effacées, calculées en un seul
+    /// parcours de la ligne, quelle que soit la quantité effacée.
+    fn erase_to(&mut self, keep: usize, screen: &mut impl Screen) {
+        if keep >= self.line_len {
             return;
         }
-        if first == b'\t' {
-            // Revenir à la colonne où finit le reste de la ligne.
-            let target = self.width_of_line();
-            for _ in target..self.column {
-                self.emit(b"\x08", screen);
+        let (from, to) = self.columns(keep);
+        if let Some(gone) = self.line.get_mut(keep..self.line_len) {
+            wipe(gone);
+        }
+        self.line_len = keep;
+        if self.local(LocalFlags::ECHO) && self.local(LocalFlags::ECHOE) {
+            for _ in from..to {
+                self.emit(RUBOUT, screen);
             }
-        } else if is_control(first) && self.local(LocalFlags::ECHOCTL) {
-            self.emit(RUBOUT, screen);
-            self.emit(RUBOUT, screen);
-        } else if !is_control(first) {
-            self.emit(RUBOUT, screen);
         }
     }
 
-    /// Colonne de l'écran à la fin de la ligne en édition.
-    fn width_of_line(&self) -> u16 {
+    /// Colonnes de l'écran après les `keep` premiers octets de la ligne en
+    /// édition, et à sa fin.
+    fn columns(&self, keep: usize) -> (u16, u16) {
         let ctl = self.local(LocalFlags::ECHOCTL);
-        self.line().iter().fold(self.line_column, |column, &byte| {
-            if byte == b'\t' {
+        let mut at_keep = self.line_column;
+        let mut column = self.line_column;
+        for (i, &byte) in self.line().iter().enumerate() {
+            if i == keep {
+                at_keep = column;
+            }
+            column = if byte == b'\t' {
                 (column | 7).saturating_add(1)
             } else if is_control(byte) {
                 if ctl {
@@ -476,8 +542,9 @@ impl Discipline {
                 column
             } else {
                 column.saturating_add(1)
-            }
-        })
+            };
+        }
+        (at_keep, column)
     }
 
     /// Écho d'un octet de saisie : `^X` pour un caractère de contrôle avec
@@ -594,5 +661,39 @@ impl Discipline {
             && self.line_len < LINE_MAX
             && self.ready.len <= INPUT_MAX
             && self.lines.len <= LINES_MAX
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Code d'essai : paniquer est sa façon d'échouer.
+    #![allow(clippy::indexing_slicing, clippy::panic)]
+
+    use super::*;
+
+    fn keys(d: &mut Discipline, bytes: &[u8]) {
+        for &b in bytes {
+            d.key(b, &mut |_: &[u8]| {});
+        }
+    }
+
+    #[test]
+    fn typed_bytes_are_wiped_where_they_were() {
+        let mut d = Discipline::new();
+        keys(&mut d, b"secret");
+        keys(&mut d, &[0x7F, 0x7F]);
+        assert!(d.line[4..6].iter().all(|&b| b == 0), "effacés");
+        keys(&mut d, b"\r");
+        assert!(d.line.iter().all(|&b| b == 0), "ligne passée");
+        let mut out = [0u8; 16];
+        assert_eq!(d.read(&mut out), Read::Data(5));
+        assert!(d.ready.items.iter().all(|&b| b == 0), "lue");
+        keys(&mut d, b"autre\r");
+        keys(&mut d, b"encore");
+        d.flush_input();
+        assert!(d.line.iter().all(|&b| b == 0) && d.ready.items.iter().all(|&b| b == 0));
+        keys(&mut d, b"x\r");
+        d.hang_up();
+        assert!(d.ready.items.iter().all(|&b| b == 0), "fermé");
     }
 }

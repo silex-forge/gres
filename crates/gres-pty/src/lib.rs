@@ -21,9 +21,9 @@
 //! Aucune allocation : tous les tampons sont dans les structures, de taille
 //! fixe et dite. Un client ne peut ni faire paniquer le serveur ni le
 //! saturer : chaque demande coûte au plus un parcours des clients et de la
-//! trame, chaque tampon plein refuse ou attend, et la table des clients
-//! évince le plus ancien quand elle est pleine (le client évincé se
-//! réinscrit). Un serveur ne peut pas davantage tromper un client :
+//! trame, chaque tampon plein refuse ou attend, la table des clients pleine
+//! refuse sans évincer personne, et chaque travail a un quota de places
+//! (modèle d'accès : `docs/gres-pty-acces.md`). Un serveur ne peut pas davantage tromper un client :
 //! [`wire::Reply::decode`] et [`wire::Reply::answers`] refusent toute
 //! réponse qui ne correspond pas à la demande.
 #![no_std]
@@ -36,8 +36,23 @@ pub mod wire;
 pub use discipline::{Discipline, Input, Read, Screen};
 pub use session::{Served, Session};
 
-/// Un groupe de processus (identifiant non nul choisi par le meneur de
-/// session, le plus souvent le numéro de son premier processus).
+/// Met à zéro des octets qui ont porté de la saisie (une phrase secrète
+/// peut-être), sans `unsafe` : la crate l'interdit, et `write_volatile`
+/// en demanderait. Le remplissage est suivi de `black_box`, que le
+/// compilateur traite comme une lecture opaque des octets, et d'une
+/// barrière : il ne peut pas tenir les zéros pour inutiles. `black_box`
+/// n'est promis que « au mieux », mais les tampons effacés ici sont ceux
+/// d'une structure vivante, relus plus tard par le même code, ou un tampon
+/// de pile que `black_box` rend observable : aucun n'est un stockage mort
+/// que l'optimiseur aurait le droit de retirer.
+pub(crate) fn wipe(bytes: &mut [u8]) {
+    bytes.fill(0);
+    core::hint::black_box(&mut *bytes);
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+/// Un groupe de processus : identifiant non nul attribué par le terminal
+/// ([`Session`]), jamais choisi par un client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Group(core::num::NonZeroU32);
 

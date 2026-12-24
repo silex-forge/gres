@@ -19,25 +19,40 @@
   `ECHONL`, `ICRNL`/`INLCR`/`IGNCR`, `OPOST`/`ONLCR`, `^C` et `^\` (`ISIG`,
   `NOFLSH`), mode brut (`VMIN` 0 ou 1, `VTIME` 0 : pas d'horloge dans le
   serveur), passage d'un mode à l'autre sans perdre la saisie.
-- **Clients** (`Session`) : 32 au plus, reconnus par l'étiquette de la poignée
-  que le terminal leur donne à l'inscription ; meneur de session (le premier
-  inscrit, seul à changer le premier plan), groupe de premier plan, lecture
-  hors du premier plan qui attend (pas de `SIGTTIN`), bits `HUP`, `INT`,
-  `QUIT`, `TERM` (réservé à brush), `WINCH`, `READY` ; le serveur ne diffère
-  jamais une réponse (`Wait`, puis `READY`). Table pleine : éviction du client
-  le moins récemment servi hors du premier plan, jamais du meneur. Les appels
-  système restent à l'hôte, en effets (`Served`, `take_notifications`,
-  `take_released`).
-- **Preuves** : 46 essais (règles de la discipline, refus du protocole —
+- **Clients** (`Session`), selon un modèle d'accès écrit avant le code
+  (`docs/gres-pty-acces.md`) : 32 au plus, reconnus par l'étiquette de la
+  poignée que le terminal leur donne, jamais par ce qu'ils déclarent. La
+  poignée de base n'inscrit qu'une fois, le meneur ; tout autre client est
+  inscrit par son parent (`Join::Own`, `Join::New`, ou un groupe que le parent
+  a créé), et le serveur attribue les groupes. Hors du premier plan, lecture
+  refusée (`NotForeground`, l'équivalent de `SIGTTIN`), réglages et taille
+  réservés au premier plan et au meneur (`SIGTTOU`). Seul le meneur change le
+  premier plan, vers un groupe qui existe (`NoGroup` sinon). Aucune éviction :
+  table pleine, `TooManyClients` ; 16 places au plus par travail (`Quota`).
+  Le départ du meneur ferme la session (`hang_up`), sans nouveau meneur.
+  `abort_attach` défait une inscription dont la poignée n'a pas pu être
+  remise. Bits `HUP`, `INT`, `QUIT`, `TERM` (réservé à brush), `WINCH`,
+  `READY` ; le serveur ne diffère jamais une réponse (`Wait`, puis `READY`).
+  Les appels système restent à l'hôte, en effets (`Served`,
+  `take_notifications`, `take_released`).
+- **Saisie effacée** : un octet tapé est mis à zéro là où il était dès qu'il
+  est lu, effacé, jeté ou passé de la ligne à la file, ainsi qu'à la fin de
+  vie ; `Session` et `Discipline` ne sont plus `Clone`, et leur `Debug` ne
+  montre aucun tampon. Effacer un mot ou la ligne coûte un seul parcours
+  (une ligne de tabulations était quadratique). Au passage en mode brut, ce
+  qui n'entre pas dans la file est compté dans `dropped` et la cloche sonne.
+- **Preuves** : 56 essais (règles de la discipline, refus du protocole —
   trames tronquées, trop longues, codes inconnus, champs hors bornes —,
-  clients), trois campagnes à graine (touches et lectures, octets au hasard,
-  clients hostiles), Miri, 20 mutants, cible de fuzzing jouée par la porte.
+  clients, modèle d'accès : vol de ligne, avalanche d'inscriptions, réglages
+  d'arrière-plan, départ du meneur, inscription défaite), trois campagnes à graine (touches et lectures, octets au hasard,
+  clients hostiles), Miri, 26 mutants, cible de fuzzing jouée par la porte.
 - Limite dite : un caractère large compte pour une colonne à l'effacement.
 - **`gres-pty` et `gres-secu` dans `std`** : fonctionnalité `rustc-dep-of-std`
   (le `core` de l'espace de travail de `library/`, comme `ardoise-proto`) ; la
   porte commune (`outils/porte.py`) permet ce seul `core` facultatif renommé,
-  et le refuse obligatoire ou sous un autre nom (essai dans
-  `outils/essai_outils.py`).
+  en dépendance normale, en version `^1.0.0` du registre de crates.io, figé
+  dans `Cargo.lock` en 1.0.1 avec sa somme de contrôle ; elle le refuse
+  autrement (essais dans `outils/essai_outils.py`).
 
 ## 0.5.2 — 2026-12-23 · « Deux sources, une seule révision »
 
