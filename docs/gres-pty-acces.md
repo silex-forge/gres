@@ -37,7 +37,8 @@ Le meneur (le shell) et le terminal sont fiables.
   terminal au shell) : elle accepte **une seule** inscription, celle du
   meneur, dans un groupe neuf qui devient le premier plan. Après cela elle
   est inerte : `NotAttached` à tout. Le terminal peut aussi révoquer son
-  étiquette (`Attached::leader`).
+  étiquette (`Attached::leader`), après sa réponse au meneur : l'appel
+  du meneur passe encore par elle.
 - **Inscription d'un enfant** (`Attach(Join)`, venue d'un client inscrit,
   avec la notification de l'enfant) :
   - `Join::Own` : dans le groupe du demandeur ;

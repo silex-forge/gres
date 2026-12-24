@@ -169,8 +169,9 @@ seul endroit pour tous les processus qui partagent le terminal.
   sa place et joindre une poignée de l'étiquette dite (après avoir vidé
   `take_released` : fermer la notification de la place, révoquer
   l'étiquette) ; si la poignée ne peut pas être remise, `abort_attach` ;
-  après l'inscription du meneur (`Attached::leader`), révoquer l'étiquette
-  de base ; à la mort du meneur, `hang_up` ; notifier par `take_notifications` ; montrer à l'écran ce
+  après la **réponse** à l'inscription du meneur (`Attached::leader`),
+  révoquer l'étiquette de base (révoquée avant, l'appel du meneur, encore
+  en cours sous cette étiquette, échoue) ; à la mort du meneur, `hang_up` ; notifier par `take_notifications` ; montrer à l'écran ce
   que `Screen` reçoit.
 
 Preuves : essais de chaque règle de la discipline, de chaque refus du
