@@ -12,7 +12,7 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.6.0** — le lecteur de tables GPT et la somme qu'il utilise, la
+**État : 0.6.1** — le lecteur de tables GPT et la somme qu'il utilise, la
 lecture sûre de données hostiles sur laquelle il repose, le pseudo-terminal
 (protocole et discipline de ligne, `gres-pty`), les outils
 d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
@@ -449,7 +449,9 @@ Python 3.11 (`tomllib`) et de cargo :
   `miri = false` (hors Miri, raison écrite à côté).
 - `outils/mutants.py` : les mutants écrits à la main de `mutants.toml`
   (`brique`, `fichier`, `avant`, `apres`), joués sur une copie des sources
-  (l'arbre de travail n'est jamais touché), sous plafond d'espace
+  (l'arbre de travail n'est jamais touché), crates du registre prises une
+  fois en ligne (`cargo fetch --locked`) puis mutants hors ligne, message
+  du compilateur montré pour un mutant qui ne compile pas, sous plafond d'espace
   d'adressage et délai (`[mutants]` de `porte.toml`) ; échec si un mutant
   survit, ne compile pas, ou si son texte n'apparaît pas exactement une
   fois.

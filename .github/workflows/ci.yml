@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gres-banc, gres-crc32, gres-dependances, gres-essai, gres-gpt, gres-secu]
+        crate: [gres-banc, gres-crc32, gres-dependances, gres-essai, gres-gpt, gres-pty, gres-secu]
     steps:
       - uses: actions/checkout@v4
       # Le banc démarre de vraies machines : QEMU, OVMF et fsck.fat, et le

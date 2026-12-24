@@ -1,5 +1,24 @@
 # Journal des versions de Grès
 
+## 0.6.1 — 2026-12-24 · « Des mutants qui compilent partout »
+
+- **La 0.6.0 n'a pas d'étiquette** : sa CI a échoué à l'étape des mutants
+  (« 173 mutants joués, 173 en défaut », tous « NE COMPILE PAS »). Le code
+  de la 0.6.0 n'est pas en cause : `gres-secu` et `gres-pty` dépendent
+  désormais de `rustc-std-workspace-core` (crate du registre, pour la
+  `std` de Pyrite), et `outils/mutants.py` construit chaque mutant avec
+  `--offline` ; sur un exécuteur neuf, sans aucune crate du registre, aucune
+  construction ne se résolvait. Chez nous le registre était déjà là.
+- `outils/mutants.py` prend les crates du registre une fois, en ligne
+  (`cargo fetch --locked`), avant le premier mutant, puis joue hors ligne ;
+  un échec de `fetch` arrête tout et le dit.
+- Un mutant qui ne compile pas montre le message du compilateur (le premier
+  sur 40 lignes, les suivants sur 5) : la sortie n'est plus avalée.
+- La CI vérifie aussi `gres-pty` dans la matrice des briques (elle n'y
+  était pas).
+- Essais des outils : commande en ligne et hors ligne, message du
+  compilateur montré et coupé (14 essais des outils).
+
 ## 0.6.0 — 2026-12-24 · « Un terminal sans le noyau »
 
 - **Nouvelle brique `gres-pty`** : le pseudo-terminal de Silex, servi par le

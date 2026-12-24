@@ -20,6 +20,12 @@ d'un mutant tournent sous un plafond d'espace d'adressage (`[mutants]
 espace_adresse`, 3G par défaut : un mutant qui retire une borne échoue
 vite au lieu de remplir la machine) et un délai (`delai`, 600 s).
 
+Les crates du registre sont prises une fois, en ligne (`cargo fetch
+--locked`), avant le premier mutant : un exécuteur neuf n'en a aucune, et
+les mutants jouent hors ligne (`--offline`). Un mutant qui ne compile pas
+montre le message du compilateur (le premier en entier, à 40 lignes près ;
+les suivants, leurs 5 premières lignes).
+
 Ce que cela vaut : les contrôles listés sont tenus par un essai. Ce que
 cela ne vaut pas : une mutation systématique de tout le code.
 
@@ -85,8 +91,24 @@ def copy_tree(folders):
         shutil.copytree(ROOT / folder, TREE / folder)
 
 
-def cargo(arguments, settings, limited=False):
-    """Code de sortie, ou `None` si le délai est dépassé."""
+def command(arguments, online):
+    """La commande cargo : `--locked` toujours, `--offline` sauf en ligne."""
+    return ["cargo", *arguments, "--locked", *([] if online else ["--offline"])]
+
+
+def compiler_message(output, lines):
+    """Les `lines` premières lignes de `output`, en retrait, et ce qui reste."""
+    all_lines = output.splitlines()
+    if not all_lines:
+        return "    (aucune sortie)"
+    shown = [f"    {line}" for line in all_lines[:lines]]
+    if len(all_lines) > lines:
+        shown.append(f"    … {len(all_lines) - lines} lignes de plus")
+    return "\n".join(shown)
+
+
+def cargo(arguments, settings, limited=False, online=False):
+    """(code de sortie, ou `None` si le délai est dépassé ; sortie)."""
     env = dict(os.environ)
     env["CARGO_TARGET_DIR"] = str(WORK / "target")
     env["CARGO_INCREMENTAL"] = "0"
@@ -97,12 +119,12 @@ def cargo(arguments, settings, limited=False):
 
     try:
         done = subprocess.run(
-            ["cargo", *arguments, "--locked", "--offline"],
+            command(arguments, online),
             cwd=TREE, env=env, capture_output=True, text=True,
             timeout=settings["delai"], preexec_fn=limit if limited else None)
     except subprocess.TimeoutExpired:
-        return None
-    return done.returncode
+        return None, ""
+    return done.returncode, done.stdout + done.stderr
 
 
 def crate_dir(brique, folders):
@@ -120,7 +142,12 @@ def main():
     args = parser.parse_args()
     settings, mutants = load(ROOT / args.config)
     copy_tree(settings["dossiers"])
-    failures, played = [], 0
+    fetched, output = cargo(["fetch"], settings, online=True)
+    if fetched != 0:
+        print("cargo fetch --locked a échoué : aucun mutant joué", flush=True)
+        print(compiler_message(output, lines=40), flush=True)
+        return 1
+    failures, played, unbuilt = [], 0, 0
     for m in mutants:
         if args.briques and m["brique"] not in args.briques:
             continue
@@ -137,13 +164,16 @@ def main():
         played += 1
         path.write_text(mutated)
         try:
-            built = cargo(["test", "-q", "-p", m["brique"], "--no-run"], settings)
+            built, output = cargo(["test", "-q", "-p", m["brique"], "--no-run"], settings)
             if built != 0:
                 verdict = "DÉLAI DÉPASSÉ À LA COMPILATION" if built is None else "NE COMPILE PAS"
                 print(f"{verdict} {label}", flush=True)
+                if built is not None:
+                    print(compiler_message(output, lines=40 if unbuilt == 0 else 5), flush=True)
+                    unbuilt += 1
                 failures.append(label)
                 continue
-            killed = cargo(["test", "-q", "-p", m["brique"]], settings, limited=True) != 0
+            killed = cargo(["test", "-q", "-p", m["brique"]], settings, limited=True)[0] != 0
         finally:
             path.write_text(text)
         print(("tué          " if killed else "SURVIT       ") + label, flush=True)

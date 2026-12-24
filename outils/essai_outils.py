@@ -166,6 +166,21 @@ class Mutants(unittest.TestCase):
         self.assertEqual(settings["dossiers"], ["crates"])
         self.assertEqual(listed[0]["apres"], "y")
 
+    def test_dependencies_are_fetched_online_mutants_played_offline(self):
+        # Un exécuteur neuf n'a aucune crate du registre : le seul appel en
+        # ligne les prend, les mutants jouent ensuite hors ligne.
+        self.assertEqual(mutants.command(["fetch"], online=True), ["cargo", "fetch", "--locked"])
+        self.assertEqual(
+            mutants.command(["test", "-q"], online=False),
+            ["cargo", "test", "-q", "--locked", "--offline"])
+
+    def test_compiler_message_is_shown_and_cut(self):
+        output = "".join(f"ligne {n}\n" for n in range(100))
+        shown = mutants.compiler_message(output, lines=5)
+        self.assertEqual(shown.splitlines()[:5], [f"    ligne {n}" for n in range(5)])
+        self.assertIn("95 lignes de plus", shown)
+        self.assertEqual(mutants.compiler_message("", lines=5), "    (aucune sortie)")
+
     def test_incomplete_mutant_is_refused(self):
         folder = scratch("incomplet")
         (folder / "porte.toml").write_text("")
