@@ -12,6 +12,9 @@ La liste vient du fichier que nomme `[mutants] liste` dans `porte.toml`
     avant = "if found.is_some() {"
     apres = "if false {"
 
+Les essais d'un mutant sont ceux de la porte (`cargo test -p brique
+--all-features`) : le code gardé par une fonctionnalité est essayé aussi.
+
 Chaque mutant est joué sur une **copie** des sources (`target/mutants/`) :
 l'arbre de travail n'est jamais modifié, même si le script est interrompu.
 La porte échoue si un mutant survit, si son texte d'origine n'apparaît pas
@@ -107,6 +110,12 @@ def compiler_message(output, lines):
     return "\n".join(shown)
 
 
+def test_arguments(crate):
+    """Les essais d'une brique, comme la porte les joue : toutes ses
+    fonctionnalités (le code qu'elles gardent est muté aussi)."""
+    return ["test", "-q", "-p", crate, "--all-features"]
+
+
 def cargo(arguments, settings, limited=False, online=False):
     """(code de sortie, ou `None` si le délai est dépassé ; sortie)."""
     env = dict(os.environ)
@@ -164,7 +173,7 @@ def main():
         played += 1
         path.write_text(mutated)
         try:
-            built, output = cargo(["test", "-q", "-p", m["brique"], "--no-run"], settings)
+            built, output = cargo(test_arguments(m["brique"]) + ["--no-run"], settings)
             if built != 0:
                 verdict = "DÉLAI DÉPASSÉ À LA COMPILATION" if built is None else "NE COMPILE PAS"
                 print(f"{verdict} {label}", flush=True)
@@ -173,7 +182,7 @@ def main():
                     unbuilt += 1
                 failures.append(label)
                 continue
-            killed = cargo(["test", "-q", "-p", m["brique"]], settings, limited=True)[0] != 0
+            killed = cargo(test_arguments(m["brique"]), settings, limited=True)[0] != 0
         finally:
             path.write_text(text)
         print(("tué          " if killed else "SURVIT       ") + label, flush=True)

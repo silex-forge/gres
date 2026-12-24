@@ -20,6 +20,10 @@ fuzz_secondes = 20
 fuzz_memoire = "2G"
 # Dépendances permises, par préfixe de nom (et par chemin seulement).
 dependances = ["gres-"]
+# Briques autorisées à porter de l'`unsafe`, dans les fichiers qu'elles
+# déclarent (`[package.metadata.gres] unsafe`). Toute autre brique garde
+# `#![forbid(unsafe_code)]` : une brique ne s'accorde pas ce droit seule.
+unsafe = ["gres-wipe"]
 
 [mutants]
 liste = "mutants.toml"

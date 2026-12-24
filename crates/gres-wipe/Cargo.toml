@@ -1,0 +1,29 @@
+[package]
+name = "gres-wipe"
+description = "Effacement non éliminable de la mémoire sensible : écritures volatiles puis barrière, tranches, gardes qui effacent à la libération, capacité entière d'un Vec ou d'une String, allocateur qui efface chaque bloc rendu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Seule brique de Grès qui porte de l'`unsafe` : l'écriture volatile
+# (`src/raw.rs`) et l'allocateur enveloppe (`src/heap.rs`, le trait
+# `GlobalAlloc` l'impose). La porte refuse le mot partout ailleurs dans
+# `src/`.
+[package.metadata.gres]
+unsafe = ["raw.rs", "heap.rs"]
+
+[features]
+# `Vec`, `String` et `Box` : effacement de la capacité entière.
+alloc = []
+# Dépendance de `std` (par `gres-pty`, pour le client `tty` de Pyrite) :
+# `core` vient alors de l'espace de travail de `library/`. Sans `alloc`.
+rustc-dep-of-std = ["dep:core"]
+
+[dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+
+[lints]
+workspace = true

@@ -1,5 +1,111 @@
 # Journal des versions de Grès
 
+## 0.7.0 — 2026-12-24 · « Effacer pour de bon, une seule fois »
+
+- **Nouvelle brique `gres-wipe`** : l'effacement non éliminable de la
+  mémoire sensible (phrases, clés, saisie, contenu déchiffré), jusqu'ici
+  réécrit dans Jaspe (`jaspe-wipe`) et dans Ardoise (`ardoise-proto`), et
+  impossible dans `gres-pty`. `no_std`, sans dépendance, interface
+  entièrement sûre. Chaque zéro est une écriture volatile (octet par octet
+  jusqu'à un mot aligné, puis mot par mot, puis la fin), suivie d'une
+  barrière (`compiler_fence`).
+- **Interface** : `wipe(&mut [u8])` ; `wipe_plain` pour les entiers et les
+  tableaux d'entiers (trait scellé `Plain`) ; trait `Wipe` et garde
+  `Wiped<T>`, qui efface à la libération une valeur possédée ou un emprunt
+  (sortie anticipée et panique déroulée comprises), ni `Clone` ni `Copy`,
+  `Debug` muet ; `WipeOnFree<A>`, allocateur enveloppe qui efface chaque
+  bloc avant de le rendre (`realloc` jamais délégué : l'ancien bloc d'un
+  agrandissement passe par `dealloc`). Avec la fonctionnalité `alloc` :
+  `wipe_vec` et `wipe_string` (la **capacité** entière, bourrage des
+  éléments compris, bloc gardé), `wipe_spare` (au-delà de la longueur),
+  `reserve` (grandir en effaçant l'ancien bloc), `Wipe` pour `Vec`, `String`
+  et `Box`. Fonctionnalité `rustc-dep-of-std` (sans `alloc`).
+- **`unsafe`, pour la première fois dans Grès, et borné** : deux fichiers,
+  `src/raw.rs` (l'écriture volatile, seul code qui écrit) et `src/heap.rs`
+  (`GlobalAlloc` est un trait `unsafe`). La brique les déclare
+  (`[package.metadata.gres] unsafe = ["raw.rs", "heap.rs"]`) et doit être
+  nommée par `porte.toml` (`[porte] unsafe = ["gres-wipe"]` : une brique ne
+  s'accorde pas ce droit seule) ; la porte (`outils/porte.py`) exige alors
+  `#![deny(unsafe_code)]` en tête, refuse le mot `unsafe` dans tout autre
+  fichier des sources, levée de l'interdit comprise, et refuse `include!`
+  et l'attribut `path` (code amené d'ailleurs, qu'elle ne lirait pas). Elle
+  lit le code sans ses commentaires ni ses chaînes : un `//` dans une
+  chaîne ne cache plus la suite, un en-tête dans un commentaire de bloc ne
+  compte plus (ce dernier défaut datait d'avant, pour `forbid` aussi). Sans
+  le réglage, `#![forbid(unsafe_code)]` reste exigé. **Ce que cela tient :**
+  l'erreur. **Ce que cela ne tient pas :** l'intention (macro d'une autre
+  crate, fichier déclaré qui grossit, code des essais) ; la relecture du
+  diff reste la vraie barrière.
+- **`gres-pty` adopte la brique** : sa saisie était effacée par `fill(0)`
+  suivi de `black_box` (promis « au mieux »), faute d'`unsafe` ; elle l'est
+  par `gres_wipe::wipe`. La limite disparaît, `gres-pty` reste
+  `#![forbid(unsafe_code)]`, et sa fonctionnalité `rustc-dep-of-std`
+  entraîne celle de `gres-wipe` (Pyrite devra fournir la brique à
+  `library/`).
+- **Ce qui est prouvé.**
+  - *L'écriture n'est pas retirée* (`tests/elimination.rs`) : une sonde qui
+    inclut `raw.rs` tel quel est compilée par le `rustc` du dépôt (1.96.0,
+    x86_64) en `opt-level = 3`, et l'essai lit le code intermédiaire de LLVM
+    après optimisation. Le `fill(0)` du témoin a disparu ; pour la brique,
+    chaque octet de la zone est une écriture volatile (64, 67 et 66 octets
+    comptés selon le découpage), aucune écriture de zéro n'est ordinaire, la
+    barrière suit. L'essai échoue si le témoin n'est plus retiré ; le témoin
+    refuse toute écriture après la lecture de la clé, quelle qu'en soit la
+    forme (`store` scalaire ou vectoriel, `zeroinitializer`, `memset`), et
+    un essai de l'essai le tient (vu rouge avec le premier filtre).
+  - *La zone couverte* : chaque position et chaque longueur, octets et
+    mots ; la capacité d'un `Vec` et d'une `String` relue octet par octet
+    par un pointeur brut tant que le bloc vit ; un bloc libéré, vu par un
+    allocateur témoin au moment où il le reçoit (seul regard possible sans
+    comportement indéfini).
+  - *Miri* : 35 essais verts (tout sauf `elimination`, qui lance un
+    compilateur), dont l'effacement d'une capacité jamais initialisée,
+    relue ensuite en entier. La première passe a trouvé un défaut, dans un
+    essai et non dans la brique (pointeur d'une `String` vide relu au-delà
+    de ses droits) ; corrigé.
+  - *Mutants* : 31 de plus, sans survivant ; ceux qui rendent une
+    écriture ordinaire (`write` pour `write_volatile`) ou retirent la
+    barrière ne changent rien qu'un essai puisse relire, et sont tués par
+    `elimination`.
+- **Ce qui ne l'est pas.** Le code machine n'est lu par aucun essai :
+  l'assembleur de la sonde a été relu à la main (aucune écriture de zéro
+  dans le témoin ; dans les trois sondes de la brique, 8 `movq $0`, puis 8
+  et 3 `movb $0`, puis 7 et 10, sans aucun saut), une fois, pour cette
+  version. Rien n'est mesuré pour un autre compilateur ni une
+  autre cible (`x86_64-unknown-none` est construite, pas sondée). Mesuré
+  aussi : rustc 1.96.0 ne retire **pas** un `fill(0)` juste avant une
+  libération ; sur le tas, les essais montrent donc la couverture, pas
+  l'élimination.
+- **Limites, écrites dans la brique** : elle n'efface que la zone qu'on lui
+  montre (une copie sur la pile, dans un registre ou chez un appelé lui
+  échappe : garder un secret de taille fixe sur le tas) ; un `Vec` qui
+  grandit par `push` rend son ancien bloc tel quel (tenu par un essai) ;
+  la garde `Wiped` n'efface qu'à sa libération (`mem::forget`, fuite,
+  `panic = "abort"` : rien), ce qu'on en sort par `mem::take` n'est plus
+  gardé (tenu par un essai), l'original d'une valeur `Copy` reste chez
+  l'appelant ; pas de `Wipe` pour un `Vec` d'éléments non `Copy` ;
+  `WipeOnFree` écrit par mots de 8 octets, sans vectorisation, et ôte
+  l'agrandissement sur place (coût non mesuré ici) ; rien ne protège de ce
+  qui sort de la mémoire du processus.
+- **Aucun autre dépôt n'est modifié.** Jaspe et Ardoise peuvent retirer
+  leur `unsafe` d'effacement (section « Migration » du README) ; Onyx n'a
+  rien à factoriser (il emploie `zeroize`, que ses primitives tirent de
+  toute façon).
+- **Porte et mutants** : une brique qui a des fonctionnalités est essayée
+  sans aucune, puis avec toutes (le code hors `alloc` de `gres-wipe` est
+  donc essayé seul) ; les mutants jouent les essais comme la porte
+  (`--all-features`), sans quoi le code gardé par une fonctionnalité
+  n'était pas essayé (13 mutants de `gres-wipe` survivaient à tort à la
+  première passe).
+- CI : `gres-wipe` dans la matrice des briques. Essais des outils : la
+  déclaration des fichiers `unsafe`, la lecture du code sans commentaires
+  ni chaînes, les passes d'essais (17 essais des outils). Les essais de
+  `gres-wipe` tournent optimisés (`opt-level = 3`), ce qui ne change rien à
+  l'essai `elimination` (sa sonde est compilée à part).
+- **Relue avant publication** par une relecture indépendante (aucun défaut
+  dans le code `unsafe`) : ses remarques sur le témoin, la porte et les
+  limites non dites sont traitées dans cette version.
+
 ## 0.6.1 — 2026-12-24 · « Des mutants qui compilent partout »
 
 - **La 0.6.0 n'a pas d'étiquette** : sa CI a échoué à l'étape des mutants

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "gres-banc"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -14,22 +14,22 @@ dependencies = [
 
 [[package]]
 name = "gres-crc32"
-version = "0.6.1"
+version = "0.7.0"
 
 [[package]]
 name = "gres-dependances"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gres-essai",
 ]
 
 [[package]]
 name = "gres-essai"
-version = "0.6.1"
+version = "0.7.0"
 
 [[package]]
 name = "gres-gpt"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gres-crc32",
  "gres-essai",
@@ -38,18 +38,26 @@ dependencies = [
 
 [[package]]
 name = "gres-pty"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gres-essai",
  "gres-secu",
+ "gres-wipe",
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "gres-secu"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "gres-essai",
+ "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "gres-wipe"
+version = "0.7.0"
+dependencies = [
  "rustc-std-workspace-core",
 ]
 

@@ -1070,3 +1070,196 @@ brique = "gres-pty"
 fichier = "src/session.rs"
 avant = '''            .is_none_or(|c| c.tag != tag)'''
 apres = '''            .is_none_or(|_| false)'''
+
+# --- gres-wipe
+#
+# Les trois mutants qui rendent une écriture ordinaire (`write` au lieu de
+# `write_volatile`) et celui qui retire la barrière ne changent rien à ce
+# qu'un essai peut relire : c'est l'essai `elimination` (code intermédiaire
+# optimisé de la sonde) qui les tue.
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "    for i in 0..head {"
+apres = "    for i in 1..head {"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "    for i in 0..words {"
+apres = "    for i in 1..words {"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "    for i in tail..len {"
+apres = "    for i in tail.saturating_add(1)..len {"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "    let tail = head.saturating_add(words.saturating_mul(word));"
+apres = "    let tail = len;"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "        // SAFETY: `i < head <= len`, dans la zone garantie.\n        unsafe { core::ptr::write_volatile(ptr.add(i), 0) };"
+apres = "        // SAFETY: `i < head <= len`, dans la zone garantie.\n        unsafe { core::ptr::write(ptr.add(i), 0) };"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "core::ptr::write_volatile(aligned.add(i), 0)"
+apres = "core::ptr::write(aligned.add(i), 0)"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "        // SAFETY: `i < len`, dans la zone garantie.\n        unsafe { core::ptr::write_volatile(ptr.add(i), 0) };"
+apres = "        // SAFETY: `i < len`, dans la zone garantie.\n        unsafe { core::ptr::write(ptr.add(i), 0) };"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "    compiler_fence(Ordering::SeqCst);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "let len = size_of_val(values);"
+apres = "let len = values.len();"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/raw.rs"
+avant = "let len = size_of_val(zone);"
+apres = "let len = zone.len();"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/heap.rs"
+avant = "        unsafe { zero_raw(ptr, layout.size()) };\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/heap.rs"
+avant = "zero_raw(ptr, layout.size())"
+apres = "zero_raw(ptr, layout.size().saturating_sub(1))"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/heap.rs"
+avant = "unsafe { self.0.alloc_zeroed(layout) }"
+apres = "unsafe { self.0.alloc(layout) }"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "pub fn wipe(bytes: &mut [u8]) {\n    raw::zero_plain(bytes);\n"
+apres = "pub fn wipe(bytes: &mut [u8]) {\n    let _ = bytes;\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "    raw::zero_plain(values);\n"
+apres = "    let _ = values;\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "impl<T: Plain> Wipe for [T] {\n    fn wipe(&mut self) {\n        raw::zero_plain(self);\n"
+apres = "impl<T: Plain> Wipe for [T] {\n    fn wipe(&mut self) {\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "impl<T: Plain, const N: usize> Wipe for [T; N] {\n    fn wipe(&mut self) {\n        raw::zero_plain(self);\n"
+apres = "impl<T: Plain, const N: usize> Wipe for [T; N] {\n    fn wipe(&mut self) {\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "        (**self).wipe();\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/lib.rs"
+avant = "        self.0.wipe();\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "    values.clear();\n    raw::zero_uninit(values.spare_capacity_mut());\n"
+apres = "    raw::zero_uninit(values.spare_capacity_mut());\n    values.clear();\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "pub fn wipe_vec<T: Copy>(values: &mut Vec<T>) {\n    values.clear();\n    raw::zero_uninit(values.spare_capacity_mut());\n"
+apres = "pub fn wipe_vec<T: Copy>(values: &mut Vec<T>) {\n    values.clear();\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "pub fn wipe_spare<T>(values: &mut Vec<T>) {\n    raw::zero_uninit(values.spare_capacity_mut());\n"
+apres = "pub fn wipe_spare<T>(values: &mut Vec<T>) {\n    let _ = values;\n"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "    wipe_vec(&mut bytes);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "*text = String::from_utf8(bytes).unwrap_or_default();"
+apres = "*text = String::new();"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = ">= additional {"
+apres = "> additional {"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = ".max(values.capacity().saturating_mul(2));"
+apres = ".max(values.capacity());"
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "    core::mem::swap(values, &mut grown);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "    wipe_vec(&mut grown);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "        wipe_vec(self);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "        wipe_string(self);\n"
+apres = ""
+
+[[mutant]]
+brique = "gres-wipe"
+fichier = "src/owned.rs"
+avant = "        (**self).wipe();\n"
+apres = ""

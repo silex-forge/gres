@@ -11,10 +11,11 @@ members = [
     "crates/gres-gpt",
     "crates/gres-pty",
     "crates/gres-secu",
+    "crates/gres-wipe",
 ]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/silex-forge/gres"
@@ -28,6 +29,7 @@ gres-essai = { path = "crates/gres-essai" }
 gres-gpt = { path = "crates/gres-gpt" }
 gres-pty = { path = "crates/gres-pty" }
 gres-secu = { path = "crates/gres-secu" }
+gres-wipe = { path = "crates/gres-wipe" }
 
 # `unsafe_code` est refusé partout ; chaque brique le verrouille en plus par
 # `#![forbid(unsafe_code)]` dans sa source.
@@ -65,4 +67,11 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.gres-essai]
+opt-level = 3
+
+# Essais optimisés, vérifications de débordement gardées : les essais de
+# couverture et de libération jouent le code tel qu'il sera livré. Sans
+# effet sur l'essai `elimination`, qui compile sa sonde à part, avec son
+# propre `opt-level=3`.
+[profile.dev.package.gres-wipe]
 opt-level = 3

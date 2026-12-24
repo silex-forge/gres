@@ -12,9 +12,10 @@ vérifications et de leurs essais.
 Le grès est fait de grains cimentés : de petites pièces, chacune simple,
 qui tiennent ensemble.
 
-**État : 0.6.1** — le lecteur de tables GPT et la somme qu'il utilise, la
+**État : 0.7.0** — le lecteur de tables GPT et la somme qu'il utilise, la
 lecture sûre de données hostiles sur laquelle il repose, le pseudo-terminal
-(protocole et discipline de ligne, `gres-pty`), les outils
+(protocole et discipline de ligne, `gres-pty`), l'effacement non éliminable
+de la mémoire sensible (`gres-wipe`), les outils
 d'essai communs et le banc QEMU commun (ces deux derniers jamais livrés),
 la porte de qualité et les mutants communs à tous les dépôts de Silex
 (`outils/`), et le manifeste et l'outil uniques de leurs dépendances git
@@ -32,13 +33,15 @@ Décision de l'utilisateur, à tenir pour toute brique :
 - **Grès est tout en bas** : aucune dépendance vers un autre projet de
   Silex, aucune dépendance tierce, aucun C. Une brique ne dépend que
   d'autres briques de Grès. Seule exception, une brique que `std` tire
-  (`gres-pty` et `gres-secu`, pour le terminal de Pyrite) a une
+  (`gres-pty`, `gres-secu` et `gres-wipe`, pour le terminal de Pyrite) a une
   fonctionnalité `rustc-dep-of-std` : son `core` vient alors de
   `rustc-std-workspace-core`, qui n'est pas du code (`pub use core::*`).
 - **Chaque crate est `no_std`, sans allocation par défaut** ; ce qui coûte
   (allocation, journaux…) est derrière une fonctionnalité Cargo désactivée
-  par défaut. **`unsafe` est interdit** (`#![forbid(unsafe_code)]`) sauf
-  justification écrite.
+  par défaut. **`unsafe` est interdit** (`#![forbid(unsafe_code)]`). Une
+  seule brique en porte, `gres-wipe` (l'écriture volatile n'existe pas
+  autrement) : `porte.toml` la nomme, elle déclare les fichiers qui y ont
+  droit, et la porte refuse le mot partout ailleurs dans ses sources.
 - **Toute donnée lue (disque, fil, micrologiciel) est hostile** : bornes
   vérifiées, aucune panique sur entrée, erreurs typées.
 - **La CI vérifie chaque crate seule** : construction `no_std` pour
@@ -51,8 +54,9 @@ Décision de l'utilisateur, à tenir pour toute brique :
 |---|---|---|
 | `gres-crc32` | Somme CRC-32 de la norme IEEE 802.3 (celle de la GPT, de zlib), bit à bit : pas de table de 1 Kio dans le binaire ; d'un coup (`crc32`) ou par morceaux (`Crc32`). | aucune |
 | `gres-gpt` | Table de partitions GPT lue comme une donnée hostile, sans allocation ; énumération, recherche par type et identifiant, traduction d'adresse bornée. Repose sur `gres-crc32` et `gres-secu`. | aucune |
-| `gres-pty` | Pseudo-terminal de Silex sans le noyau : protocole d'un terminal et de ses processus (une trame par message de Basalte), lu comme une donnée hostile **dans les deux sens** ; discipline de ligne (mode canonique, écho, effacement UTF-8, d'un mot, de la ligne, fin de saisie, `^C` et `^\`, traductions, mode brut) ; clients, groupes attribués par le serveur, premier plan, meneur, quotas, taille, fermeture (modèle d'accès : `docs/gres-pty-acces.md`) ; saisie effacée après usage ; sans allocation, bornes écrites. Repose sur `gres-secu`. | aucune |
+| `gres-pty` | Pseudo-terminal de Silex sans le noyau : protocole d'un terminal et de ses processus (une trame par message de Basalte), lu comme une donnée hostile **dans les deux sens** ; discipline de ligne (mode canonique, écho, effacement UTF-8, d'un mot, de la ligne, fin de saisie, `^C` et `^\`, traductions, mode brut) ; clients, groupes attribués par le serveur, premier plan, meneur, quotas, taille, fermeture (modèle d'accès : `docs/gres-pty-acces.md`) ; saisie effacée après usage (`gres-wipe`) ; sans allocation, bornes écrites. Repose sur `gres-secu` et `gres-wipe`. | aucune |
 | `gres-secu` | Lecture sûre de données hostiles : curseur borné sur une tranche, lectures petit- et gros-boutistes à une position, arithmétique de décalages et de tailles vérifiée, alignement, intervalles et chevauchements, UTF-16 et UTF-8 bornés, plafonds de compte et de profondeur. **Aucune cryptographie** : c'est Onyx, seule couche cryptographique de Silex. | aucune |
+| `gres-wipe` | Effacement non éliminable de la mémoire sensible (phrases, clés, saisie, contenu déchiffré) : écritures volatiles puis barrière ; tranches d'octets et d'entiers, garde `Wiped` qui efface à la libération, allocateur enveloppe `WipeOnFree` qui efface chaque bloc rendu ; avec `alloc`, capacité entière d'un `Vec` ou d'une `String`. Seule brique qui porte de l'`unsafe` (deux fichiers déclarés). | `alloc` |
 | `gres-banc` | Banc d'essai QEMU commun (brique de l'hôte, jamais embarquée) : OVMF, machine q35 sous KVM ou émulée, console série avec délai et motif attendu, moniteur (touches, souris, captures), image FAT de l'ESP, disque GPT d'essai pour NVMe. | aucune |
 | `gres-essai` | Outils d'essai (brique de l'hôte, `dev-dependencies` seulement, **jamais** dans un binaire livré) : campagnes déterministes à graine affichée et rejouable, réduites sous Miri ; données hostiles ; faux disque en mémoire qui fait échouer l'essai à toute demande hors bornes, compte lectures, écritures et vidages, et tombe en panne au N-ième appel ; comparaison d'images octet par octet. | aucune |
 | `gres-dependances` | Manifeste unique (`dependances.toml`) et outil unique des dépendances git de Silex (brique de l'hôte, binaire du même nom, jamais embarquée) : `verifier`, `etat`, `maj`, `ordre`. Voir « Dépendances » ci-dessous. | aucune |
@@ -222,6 +226,83 @@ de chaque refus, trois campagnes de propriétés (contre un modèle naïf sur
 (`cargo run --release -p gres-secu --example fuzz -- <secondes>`, `0
 <graine>` rejoue un cas) jouée par la porte.
 
+### `gres-wipe`
+
+Mettre un secret à zéro quand on n'en a plus besoin, sans que le compilateur
+retire l'écriture. Un `fill(0)` sur un tampon qui n'est plus lu est une
+écriture morte, que l'optimiseur a le droit d'ôter, et qu'il ôte : l'essai
+`elimination` le montre sur une clé de pile. Ici chaque zéro est une
+**écriture volatile**, suivie d'une barrière (`compiler_fence`).
+
+- `wipe(&mut [u8])` et `wipe_plain(&mut [T])` (entiers et tableaux
+  d'entiers : pixels, mots) effacent sur place ; octet par octet jusqu'à un
+  mot aligné, puis mot par mot, puis la fin.
+- `Wipe` est le trait de ce qui sait s'effacer ; `Wiped<T>` est la garde
+  qui efface à la libération (sortie anticipée et panique déroulée
+  comprises), d'une valeur possédée ou d'un emprunt (`Wiped<&mut [u8]>`).
+  Ni `Clone` ni `Copy`, et `Debug` ne montre rien.
+- `WipeOnFree<A>` enveloppe un allocateur (`GlobalAlloc`) : chaque bloc est
+  effacé avant d'être rendu, celui que laisse un agrandissement compris
+  (`realloc` n'est jamais délégué).
+- Avec `alloc` : `wipe_vec` et `wipe_string` effacent la **capacité**
+  entière (ce qu'un retour arrière ou un `truncate` ont laissé derrière la
+  longueur, bourrage des éléments compris), `wipe_spare` seulement ce qui
+  dépasse la longueur, `reserve` grandit en effaçant l'ancien bloc.
+
+**`unsafe`** : deux fichiers, déclarés (`[package.metadata.gres] unsafe`),
+la brique étant nommée par `[porte] unsafe` de `porte.toml` et la porte
+refusant le mot dans tous les autres : `src/raw.rs`, l'écriture volatile,
+seul code qui écrit ; `src/heap.rs`, parce que `GlobalAlloc` est un trait
+`unsafe`. Toute l'interface est sûre.
+
+**Ce qui est prouvé, et comment.**
+
+- *L'écriture n'est pas retirée* : `tests/elimination.rs` compile une sonde
+  (`tests/sonde/sonde.rs`, qui inclut `raw.rs` tel quel : l'optimiseur voit
+  tout, comme sous LTO) avec le `rustc` figé du dépôt, en `opt-level = 3`,
+  et lit le code intermédiaire de LLVM après optimisation. Le `fill(0)` du
+  témoin a disparu ; dans les trois découpages de la brique, chaque octet de
+  la zone est écrit par une écriture volatile (64, 67 et 66 octets comptés),
+  aucune écriture de zéro n'est ordinaire, la barrière suit. Si le témoin
+  n'est plus retiré, l'essai échoue : il ne prouverait plus rien. Le témoin
+  refuse toute écriture après la lecture de la clé, sous quelque forme que
+  LLVM la garde (`store` scalaire, vectoriel, `memset`) : un essai de
+  l'essai le tient.
+- *La zone couverte est la bonne* : chaque position et chaque longueur
+  (`tests/wipe.rs`), la capacité relue octet par octet tant que le bloc vit,
+  et, pour un bloc libéré, un allocateur témoin qui note s'il le reçoit nul
+  (`tests/liberation.rs`, `tests/heap.rs`).
+- *Pas de comportement indéfini* : tous ces essais passent sous Miri, y
+  compris l'effacement d'une capacité jamais initialisée (le témoin la relit
+  ensuite en entier : un octet non écrit serait une erreur).
+- Mutants sans survivant ; ceux qui rendent une écriture ordinaire ou
+  retirent la barrière sont tués par l'essai `elimination`.
+
+**Ce qui ne l'est pas.** Le code machine n'est pas lu par un essai (LLVM
+s'engage à garder une écriture volatile ; l'assembleur de la sonde a été
+relu à la main pour la 0.7.0, x86_64). Rien n'est mesuré pour un autre
+compilateur ou une autre cible. Avec rustc 1.96.0, un `fill(0)` juste avant
+une libération n'est pas retiré : sur le tas, l'essai montre la couverture,
+pas l'élimination.
+
+**Limites.** La brique n'efface que la zone qu'on lui montre : une copie
+faite ailleurs (tableau déplacé sur la pile, registre, temporaire du
+compilateur, tampon d'un appelé) lui échappe, donc un secret de taille fixe
+se garde sur le tas (`Wiped<Box<[u8; N]>>`). Un `Vec` qui grandit par `push`
+rend son ancien bloc tel quel (essai `a_plain_push_leaves_the_old_block_as_it_was`) :
+passer par `reserve`, ou par `WipeOnFree`. La garde `Wiped` n'efface qu'à
+sa libération : `mem::forget`, une fuite, ou une panique sous
+`panic = "abort"` ne libèrent rien ; ce qu'on en sort par `mem::take` n'est
+plus gardé (essai `what_is_taken_out_of_a_guard_is_no_longer_wiped`) ;
+l'original d'une valeur `Copy` donnée à la garde reste chez l'appelant. Un
+`Vec` d'éléments non `Copy` (`Vec<String>`) n'a pas d'effacement d'un coup :
+chaque élément d'abord, à la main. `WipeOnFree` écrit chaque bloc rendu par
+mots de 8 octets, sans vectorisation, et ôte l'agrandissement sur place :
+coût à mesurer par qui l'adopte. Rien ne protège de ce qui sort de la
+mémoire du processus (pages échangées, image mémoire, canaux auxiliaires).
+Comme dépendance de `std` (`rustc-dep-of-std`), la brique se prend sans
+`alloc`.
+
 ### `gres-essai`
 
 Brique de l'hôte (`[package.metadata.gres] hote = true` : `std`, ni
@@ -383,7 +464,8 @@ Quartz, Ardoise, Tourmaline, Jaspe, Galet, assemblage).
    ajouté aux `members` du `Cargo.toml` racine, `version.workspace = true`
    et `[lints] workspace = true`.
 2. `src/lib.rs` commence par `#![no_std]` et `#![forbid(unsafe_code)]`
-   (`check.sh` le vérifie). Pas d'`alloc` par défaut : une fonctionnalité
+   (`check.sh` le vérifie ; seule `gres-wipe` déclare des fichiers qui ont
+   droit à `unsafe`, voir sa section). Pas d'`alloc` par défaut : une fonctionnalité
    Cargo désactivée par défaut, si la brique en a vraiment besoin. Une
    brique de l'hôte (outil d'essai ou de banc, jamais livrée) le dit par
    `[package.metadata.gres] hote = true` : `std` permis, `forbid` gardé.
@@ -417,9 +499,13 @@ lance `outils/porte.py`, réglé par `porte.toml`. Pour chaque brique, seule :
 format ; dépendances permises seulement (préfixes de `porte.toml`, par
 chemin ; ni tierce, ni `build.rs`, donc aucun C ; seul le `core` facultatif
 d'une brique que `std` tire passe) ; `#![forbid(unsafe_code)]`
+(ou, pour une brique que `porte.toml` nomme et qui déclare ses fichiers
+`unsafe`, `#![deny(unsafe_code)]`, le mot refusé partout ailleurs dans ses
+sources, `include!` et attribut `path` refusés)
 et, hors brique de l'hôte, `#![no_std]` ; sans fonctionnalité puis avec
 chacune isolément, clippy `-D warnings` et construction pour la cible sans
-`std` ; essais ; documentation ; fuzzing. Puis Miri : **un processus par
+`std` ; essais (sans fonctionnalité, puis avec toutes, pour une brique qui
+en a) ; documentation ; fuzzing. Puis Miri : **un processus par
 essai**, chacun mesuré et tué au plafond (`miri_plafond`, 300 s), et la
 porte exige une **marge de moitié** (un essai vert à plus de 150 s
 échoue : la machine de la CI est plus lente) ; les plus lents sont
@@ -446,10 +532,21 @@ Python 3.11 (`tomllib`) et de cargo :
   racine du dépôt : `cible_sans_std`, `chaine_miri`, `miri_plafond`,
   `miri_taches`, `fuzz_secondes`, `fuzz_memoire`, `dependances` ; par
   brique, `[package.metadata.gres]` : `hote = true` (brique de l'hôte),
-  `miri = false` (hors Miri, raison écrite à côté).
+  `miri = false` (hors Miri, raison écrite à côté), `unsafe = ["raw.rs"]`
+  (seuls fichiers des sources où `unsafe` est permis ; la brique doit en
+  plus être nommée par `[porte] unsafe` de `porte.toml`, une brique ne
+  s'accordant pas ce droit seule). Cette lecture ôte commentaires et
+  chaînes avant de chercher le mot, et refuse `include!` et l'attribut
+  `path` dans les sources d'une telle brique. **Elle tient contre
+  l'erreur** et contre une levée de l'interdit glissée dans un fichier
+  ordinaire ; **elle ne tient pas contre l'intention** (un `unsafe` produit
+  par la macro d'une autre crate, un fichier déclaré qui grossit, le code
+  des essais, qu'elle ne lit pas) : la relecture du diff reste la vraie
+  barrière.
 - `outils/mutants.py` : les mutants écrits à la main de `mutants.toml`
   (`brique`, `fichier`, `avant`, `apres`), joués sur une copie des sources
-  (l'arbre de travail n'est jamais touché), crates du registre prises une
+  (l'arbre de travail n'est jamais touché), essais joués comme à la porte
+  (`--all-features`), crates du registre prises une
   fois en ligne (`cargo fetch --locked`) puis mutants hors ligne, message
   du compilateur montré pour un mutant qui ne compile pas, sous plafond d'espace
   d'adressage et délai (`[mutants]` de `porte.toml`) ; échec si un mutant
@@ -598,6 +695,23 @@ Chacun garde ses scénarios, sa construction, son parallélisme et son
   (`arg("-smp")` pour le garder), écrit la console série dans
   `serie.log` du dossier de la machine, et attend toujours avec un délai
   (aucune attente sans fin).
+
+### Jaspe, Ardoise, Onyx → `gres-wipe`
+
+- **Ardoise** : `gres_wipe::wipe` et `WipeOnFree` sont le code de
+  `ardoise-proto/src/wipe.rs` ; le fichier disparaît, `ardoise-proto`
+  réexporte les deux noms et n'a plus d'`unsafe`. Sa fonctionnalité
+  `rustc-dep-of-std` entraîne celle de `gres-wipe`.
+- **Jaspe** : `jaspe-wipe` reste (il porte le témoin d'essai, propre à
+  Jaspe) et devient une façade : `zero`, `zero_words`, `zero_spare` et
+  `wipe_pod` passent à `wipe`, `wipe_plain`, `wipe_spare` et `wipe_vec` ;
+  plus aucun `unsafe` dans le code livré.
+- **Onyx** : il n'a pas de code d'effacement à lui, il emploie `zeroize`,
+  que ses primitives tirent de toute façon. Rien à factoriser aujourd'hui ;
+  s'il exporte un jour un effacement, que ce soit celui-ci.
+- **`gres-pty`** l'a adoptée dans la 0.7.0 : sa saisie est effacée par
+  écritures volatiles (elle l'était par `fill(0)` et `black_box`, faute
+  d'`unsafe`).
 
 ### Tous les dépôts → `dependances.toml` (`gres-dependances`)
 

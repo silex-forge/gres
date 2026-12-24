@@ -8,12 +8,18 @@ Pour chaque brique :
      noms, par chemin) — ni tierce, ni d'un autre projet, ni `build.rs`,
      donc aucun C ; seule exception, le `core` facultatif d'une brique que
      `std` tire (`rustc-std-workspace-core` renommé `core`) ;
-  3. en-têtes : `#![forbid(unsafe_code)]` toujours, `#![no_std]` sauf pour
-     une brique de l'hôte (`[package.metadata.gres] hote = true`) ;
+  3. en-têtes : `#![forbid(unsafe_code)]`, `#![no_std]` sauf pour une
+     brique de l'hôte (`[package.metadata.gres] hote = true`) ; une brique
+     qui porte de l'`unsafe` le déclare (`unsafe = ["raw.rs"]`, fichiers
+     sous son dossier de sources) et doit être nommée par `[porte] unsafe`
+     de `porte.toml` : `#![deny(unsafe_code)]` en tête, le mot refusé dans
+     tout autre fichier de ses sources, `include!` et attribut `path`
+     refusés (limites : voir `check_unsafe_files`) ;
   4. sans fonctionnalité, puis avec chacune isolément : clippy
      `-D warnings` (toutes cibles) et, hors hôte, construction pour la
      cible sans `std` ;
-  5. essais, documentation (avertissements refusés) ;
+  5. essais (sans fonctionnalité, puis avec toutes), documentation
+     (avertissements refusés) ;
   6. fuzzing : `examples/fuzz.rs` joué `fuzz_secondes` secondes, sous un
      plafond d'espace d'adressage ;
   7. Miri, **un processus par essai**, `miri_taches` à la fois : chaque
@@ -32,6 +38,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import resource
 import signal
 import subprocess
@@ -92,6 +99,7 @@ def load_config(path):
         "fuzz_secondes": 20,
         "fuzz_memoire": "2G",
         "dependances": [],
+        "unsafe": [],
     }
     with open(path, "rb") as file:
         config = tomllib.load(file)
@@ -111,7 +119,8 @@ def metadata():
 
 def settings(package):
     """`[package.metadata.gres]` : `hote = true` (brique de l'hôte, `std`),
-    `miri = false` (hors Miri, raison écrite à côté)."""
+    `miri = false` (hors Miri, raison écrite à côté), `unsafe = [fichiers]`
+    (seuls fichiers des sources où `unsafe` est permis)."""
     return (package.get("metadata") or {}).get("gres", {})
 
 
@@ -169,15 +178,123 @@ def check_dependencies(name, package, allowed):
         fail(f"{name} dépend de ce que porte.toml ne permet pas : {', '.join(foreign)}")
 
 
-def check_headers(name, package):
+def code_only(text):
+    """Le code de `text`, sans ses commentaires (de ligne, de bloc, même
+    imbriqués) et avec ses chaînes et caractères vidés (`""`, `''`) : un
+    `//` dans une chaîne ne cache pas la suite de la ligne, un mot dans un
+    commentaire ou une chaîne ne compte pas. Les fins de ligne restent."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            continue
+        fresh = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+        raw = RAW_STRING.match(text, i) if fresh else None
+        if raw:
+            end = text.find('"' + raw.group(1), raw.end())
+            i = n if end < 0 else end + 1 + len(raw.group(1))
+            out.append('""')
+            continue
+        if fresh and c == "b" and text[i + 1:i + 2] in ('"', "'"):
+            i += 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            out.append('""')
+            continue
+        if c == "'":
+            char = CHAR.match(text, i)
+            if char:
+                i = char.end()
+                out.append("''")
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+RAW_STRING = re.compile(r'b?r(#*)"')
+# Un caractère (`'a'`, `'\n'`, `'\u{1F600}'`), pas une durée de vie (`'a`).
+CHAR = re.compile(r"'(\\(u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
+INCLUDED = re.compile(r"\binclude\s*!")
+PATH_ATTRIBUTE = re.compile(r"#!?\[[^\]]*\bpath\s*=")
+UNSAFE_DENIED = "#![deny(unsafe_code)]"
+
+
+def check_headers(name, package, allowed=()):
     lib = next((t for t in package["targets"] if "lib" in t["kind"]), None)
     if lib is None:
         return
-    lines = pathlib.Path(lib["src_path"]).read_text().splitlines()
-    wanted = ["#![forbid(unsafe_code)]"] + ([] if is_host(package) else ["#![no_std]"])
+    lines = code_only(pathlib.Path(lib["src_path"]).read_text()).splitlines()
+    declared = settings(package).get("unsafe")
+    if declared is not None and name not in allowed:
+        fail(f"{name} déclare des fichiers `unsafe` sans être nommée par "
+             "`[porte] unsafe` de porte.toml")
+    lock = "#![forbid(unsafe_code)]" if declared is None else UNSAFE_DENIED
+    wanted = [lock] + ([] if is_host(package) else ["#![no_std]"])
     for attribute in wanted:
         if attribute not in lines:
             fail(f"{name} : {attribute} manque en tête de {lib['src_path']}")
+    if declared is not None:
+        check_unsafe_files(name, pathlib.Path(lib["src_path"]).parent, declared)
+
+
+def check_unsafe_files(name, sources, declared):
+    """Brique qui porte de l'`unsafe` : nommée par `[porte] unsafe` de
+    `porte.toml`, elle déclare ses fichiers (`[package.metadata.gres] unsafe
+    = ["raw.rs"]`, chemins sous le dossier des sources). Hors de ces
+    fichiers, aucun code ne dit `unsafe`, sauf l'en-tête qui l'interdit
+    (commentaires et chaînes ne comptent pas) ; et aucun fichier des sources
+    n'amène de code d'ailleurs (`include!`, attribut `path`), que cette
+    lecture ne verrait pas.
+
+    Ce que cela tient : l'erreur, et la levée de l'interdit glissée dans un
+    fichier ordinaire. Ce que cela ne tient pas : l'intention. Un `unsafe`
+    fabriqué par une macro d'une autre crate, ou un fichier déclaré qui
+    grossit, ne se voient qu'à la relecture du diff, qui reste la vraie
+    barrière ; le code des essais (`tests/`) n'est pas lu."""
+    sources = sources.resolve()
+    allowed = {(sources / path).resolve() for path in declared}
+    if not allowed:
+        fail(f"{name} : liste `unsafe` vide (retirer le réglage, garder `forbid`)")
+    for path in sorted(allowed):
+        if sources not in path.parents or not path.is_file():
+            fail(f"{name} : fichier `unsafe` déclaré absent ou hors des sources : {path}")
+    for path in sorted(sources.rglob("*.rs")):
+        code = code_only(path.read_text())
+        if INCLUDED.search(code) or PATH_ATTRIBUTE.search(code):
+            fail(f"{name} : `include!` ou attribut `path` dans {path} "
+                 "(code amené d'ailleurs, que la porte ne lit pas)")
+        if path.resolve() in allowed:
+            continue
+        for number, line in enumerate(code.splitlines(), 1):
+            if "unsafe" in line and line.strip() != UNSAFE_DENIED:
+                fail(f"{name} : `unsafe` hors des fichiers déclarés, {path}:{number}")
+
+
+def test_passes(features):
+    """Les passes d'essais d'une brique : nue puis avec tout, si elle a des
+    fonctionnalités (le code hors fonctionnalité est essayé seul) ; sinon une
+    seule."""
+    named = [f for f in features if f != "default"]
+    return ([["--no-default-features"]] if named else []) + [["--all-features"]]
 
 
 def check_crate(name, package, config):
@@ -185,7 +302,7 @@ def check_crate(name, package, config):
     run(["cargo", "fmt", "-p", name, "--", "--check"])
     step(f"{name} : dépendances et en-têtes")
     check_dependencies(name, package, config["dependances"])
-    check_headers(name, package)
+    check_headers(name, package, config["unsafe"])
     features = [""] + sorted(f for f in package["features"] if f != "default")
     for feature in features:
         flags = ["--no-default-features"] + (["--features", feature] if feature else [])
@@ -195,7 +312,8 @@ def check_crate(name, package, config):
         if not is_host(package):
             run(["cargo", "build", "-q", "-p", name, "--target", config["cible_sans_std"], *flags])
     step(f"{name} : essais")
-    run(["cargo", "test", "-q", "-p", name, "--all-features"])
+    for flags in test_passes(package["features"]):
+        run(["cargo", "test", "-q", "-p", name, *flags])
     step(f"{name} : documentation")
     run(["cargo", "doc", "-q", "-p", name, "--all-features", "--no-deps"],
         env={**os.environ, "RUSTDOCFLAGS": "-D warnings"})

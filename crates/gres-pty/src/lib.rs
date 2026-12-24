@@ -36,20 +36,10 @@ pub mod wire;
 pub use discipline::{Discipline, Input, Read, Screen};
 pub use session::{Served, Session};
 
-/// Met à zéro des octets qui ont porté de la saisie (une phrase secrète
-/// peut-être), sans `unsafe` : la crate l'interdit, et `write_volatile`
-/// en demanderait. Le remplissage est suivi de `black_box`, que le
-/// compilateur traite comme une lecture opaque des octets, et d'une
-/// barrière : il ne peut pas tenir les zéros pour inutiles. `black_box`
-/// n'est promis que « au mieux », mais les tampons effacés ici sont ceux
-/// d'une structure vivante, relus plus tard par le même code, ou un tampon
-/// de pile que `black_box` rend observable : aucun n'est un stockage mort
-/// que l'optimiseur aurait le droit de retirer.
-pub(crate) fn wipe(bytes: &mut [u8]) {
-    bytes.fill(0);
-    core::hint::black_box(&mut *bytes);
-    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-}
+// Les octets qui ont porté de la saisie (une phrase secrète peut-être) sont
+// effacés par `gres-wipe` : écritures volatiles puis barrière, que le
+// compilateur ne peut pas retirer. La crate elle-même reste sans `unsafe`.
+pub(crate) use gres_wipe::wipe;
 
 /// Un groupe de processus : identifiant non nul attribué par le terminal
 /// ([`Session`]), jamais choisi par un client.

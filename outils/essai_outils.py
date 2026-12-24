@@ -57,6 +57,7 @@ class Porte(unittest.TestCase):
         self.assertEqual(config["cible_sans_std"], "x86_64-unknown-none")
         self.assertEqual(config["miri_taches"], 2)
         self.assertEqual(config["mutants"], {})
+        self.assertEqual(config["unsafe"], [])
 
     def test_only_allowed_path_dependencies(self):
         ok = package(deps=[{"name": "gres-secu", "path": "/r/crates/gres-secu"}])
@@ -116,6 +117,85 @@ class Porte(unittest.TestCase):
         lib.write_text("// #![no_std]\n// #![forbid(unsafe_code)]\n")
         refused(self, porte.check_headers, "gres-x", package(targets=target))
 
+    def test_unsafe_only_in_the_declared_files(self):
+        folder = scratch("unsafe-borne")
+        lib, raw, other = folder / "lib.rs", folder / "raw.rs", folder / "other.rs"
+        target = [{"kind": ["lib"], "src_path": str(lib)}]
+        bounded = package(targets=target, metadata={"gres": {"unsafe": ["raw.rs"]}})
+        listed = ["gres-x"]
+        header = "#![no_std]\n#![deny(unsafe_code)]\nmod raw;\n"
+        raw.write_text("pub fn f(p: *mut u8) { unsafe { p.write_volatile(0) } }\n")
+        other.write_text("// le mot unsafe dans un commentaire ne compte pas\n")
+        lib.write_text(header)
+        porte.check_headers("gres-x", bounded, listed)
+        # La brique doit être nommée dans `porte.toml` : elle ne s'accorde
+        # pas le droit toute seule.
+        refused(self, porte.check_headers, "gres-x", bounded, [])
+        refused(self, porte.check_headers, "gres-x", bounded, ["gres-y"])
+        # `forbid` reste exigé d'une brique qui ne déclare rien.
+        refused(self, porte.check_headers, "gres-x", package(targets=target), listed)
+        # Sans `deny` en tête, ou avec un `deny` dans un commentaire de
+        # bloc : refusé.
+        lib.write_text("#![no_std]\nmod raw;\n")
+        refused(self, porte.check_headers, "gres-x", bounded, listed)
+        lib.write_text("#![no_std]\n/*\n#![deny(unsafe_code)]\n*/\nmod raw;\n")
+        refused(self, porte.check_headers, "gres-x", bounded, listed)
+        lib.write_text(header)
+        # `unsafe` hors des fichiers déclarés : refusé, comme une levée de
+        # l'interdit, même derrière un `//` de chaîne ou un commentaire de
+        # bloc refermé.
+        for hidden in (
+            "pub fn g(p: *mut u8) { unsafe { p.write(0) } }\n",
+            "#![allow(unsafe_code)]\n",
+            'const S: &str = "//"; #[allow(unsafe_code)] unsafe fn f() {}\n',
+            "/* // */ unsafe fn f() {}\n",
+            "const C: char = '\"'; // unsafe \" ; unsafe fn f() {}\nunsafe fn g() {}\n",
+            'const R: &str = r#"//"#; unsafe fn f() {}\n',
+            # Du code amené d'ailleurs, que la porte ne lirait pas.
+            'include!("fragment.inc");\n',
+            '#[path = "../ailleurs/x.rs"]\nmod x;\n',
+            '#[cfg_attr(all(), path = "../ailleurs/x.rs")]\nmod x;\n',
+        ):
+            other.write_text(hidden)
+            refused(self, porte.check_headers, "gres-x", bounded, listed)
+        # Le mot dans une chaîne ou un commentaire n'est pas du code.
+        other.write_text('const S: &str = "unsafe include!( #[path = ";\n/* unsafe */\n')
+        porte.check_headers("gres-x", bounded, listed)
+        # Un fichier déclaré n'amène pas non plus de code d'ailleurs.
+        raw.write_text('include!("fragment.inc");\n')
+        refused(self, porte.check_headers, "gres-x", bounded, listed)
+        raw.write_text("pub fn f(p: *mut u8) { unsafe { p.write_volatile(0) } }\n")
+        other.write_text("")
+        # Un fichier déclaré qui n'existe pas, ou une liste vide : refusé.
+        missing = package(targets=target, metadata={"gres": {"unsafe": ["absent.rs"]}})
+        refused(self, porte.check_headers, "gres-x", missing, listed)
+        empty = package(targets=target, metadata={"gres": {"unsafe": []}})
+        refused(self, porte.check_headers, "gres-x", empty, listed)
+        # Un fichier déclaré hors du dossier des sources : refusé.
+        outside = package(targets=target, metadata={"gres": {"unsafe": ["../raw.rs"]}})
+        refused(self, porte.check_headers, "gres-x", outside, listed)
+
+    def test_code_only_drops_comments_and_literals(self):
+        code = porte.code_only
+        self.assertEqual(code("a // b\nc"), "a \nc")
+        self.assertEqual(code("a /* b /* c */ d */ e"), "a  e")
+        self.assertEqual(code('x = "// \\" unsafe"; y'), 'x = ""; y')
+        self.assertEqual(code('x = r##"a "# // b"##; y'), 'x = ""; y')
+        self.assertEqual(code("x = b'\\''; y = '/'; z"), "x = ''; y = ''; z")
+        # Une durée de vie n'est pas un caractère : le code qui suit reste.
+        self.assertEqual(code("fn f<'a>(x: &'a str) { unsafe {} }"),
+                         "fn f<'a>(x: &'a str) { unsafe {} }")
+        # Un commentaire de bloc garde ses fins de ligne (numéros justes).
+        self.assertEqual(code("a /* b\nc */ d"), "a \n d")
+
+    def test_tests_run_without_features_then_with_all(self):
+        # Une brique à fonctionnalités est essayée nue, puis avec toutes ;
+        # sans fonctionnalité, les deux passes seraient la même.
+        self.assertEqual(porte.test_passes({"default": [], "alloc": []}),
+                         [["--no-default-features"], ["--all-features"]])
+        self.assertEqual(porte.test_passes({}), [["--all-features"]])
+        self.assertEqual(porte.test_passes({"default": []}), [["--all-features"]])
+
     def test_settings(self):
         self.assertFalse(porte.is_host(package()))
         self.assertTrue(porte.is_host(package(metadata={"gres": {"hote": True}})))
@@ -173,6 +253,10 @@ class Mutants(unittest.TestCase):
         self.assertEqual(
             mutants.command(["test", "-q"], online=False),
             ["cargo", "test", "-q", "--locked", "--offline"])
+        # Les essais d'un mutant sont ceux de la porte : toutes les
+        # fonctionnalités, sinon le code qu'elles gardent n'est pas essayé.
+        self.assertEqual(mutants.test_arguments("gres-x"),
+                         ["test", "-q", "-p", "gres-x", "--all-features"])
 
     def test_compiler_message_is_shown_and_cut(self):
         output = "".join(f"ligne {n}\n" for n in range(100))
