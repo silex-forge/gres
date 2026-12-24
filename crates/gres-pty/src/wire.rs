@@ -131,15 +131,20 @@ pub enum Refusal {
     HungUp = 5,
     /// Une valeur hors de ce que le serveur sait faire.
     Unsupported = 6,
-    /// Réservé au groupe de premier plan (lecture, équivalent de
-    /// `SIGTTIN`) ou au premier plan et au meneur (réglages et taille,
-    /// équivalent de `SIGTTOU`).
+    /// Réservé au groupe de premier plan (lecture : refusée aussitôt, là
+    /// où `SIGTTIN` suspendrait) ou au premier plan et au meneur (réglages
+    /// et taille, là où `SIGTTOU` suspendrait).
     NotForeground = 7,
     /// Groupe inconnu, ou que le demandeur n'a pas créé.
     NoGroup = 8,
     /// Le compte du demandeur a toutes ses places
     /// ([`crate::session::ACCOUNT_MAX`]).
     Quota = 9,
+    /// Les numéros de groupe du terminal sont épuisés : 2³² − 2
+    /// (4 294 967 294) groupes donnés depuis son ouverture, un par travail
+    /// ou commande de premier plan lancés par le meneur ; jamais
+    /// réutilisés, il faut ouvrir un autre terminal.
+    GroupsExhausted = 10,
 }
 
 impl Refusal {
@@ -154,6 +159,7 @@ impl Refusal {
             7 => Self::NotForeground,
             8 => Self::NoGroup,
             9 => Self::Quota,
+            10 => Self::GroupsExhausted,
             _ => return None,
         })
     }

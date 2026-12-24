@@ -79,6 +79,7 @@ fn replies(data: &[u8]) -> Vec<Reply<'_>> {
         Reply::Refused(Refusal::NotForeground),
         Reply::Refused(Refusal::NoGroup),
         Reply::Refused(Refusal::Quota),
+        Reply::Refused(Refusal::GroupsExhausted),
     ]
 }
 
@@ -293,7 +294,7 @@ fn fields_out_of_bounds_are_refused() {
     );
     assert_eq!(Request::decode(&frame(0x0B, 1, &[])), Err(WireError::Value));
     assert_eq!(Reply::decode(&frame(0xFF, 0, &[])), Err(WireError::Value));
-    assert_eq!(Reply::decode(&frame(0xFF, 10, &[])), Err(WireError::Value));
+    assert_eq!(Reply::decode(&frame(0xFF, 11, &[])), Err(WireError::Value));
     assert_eq!(Reply::decode(&frame(0x81, 0, &[1])), Err(WireError::Body));
     assert_eq!(Reply::decode(&frame(0x83, 1, &[])), Err(WireError::Value));
     assert_eq!(

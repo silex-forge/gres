@@ -174,11 +174,12 @@ seul endroit pour tous les processus qui partagent le terminal.
   `take_released` : notifier ses bits, fermer la notification de la
   place, révoquer l'étiquette — à vider après chaque appel) ; effacer le
   tampon de réponse après l'avoir envoyé ; si la poignée ne peut pas être
-  remise, `abort_attach` ; après la **réponse** à l'inscription du meneur
+  remise, `abort_attach(slot, tag)` ; après la **réponse** à l'inscription du meneur
   (`Attached::leader`), révoquer l'étiquette de base (révoquée avant,
   l'appel du meneur, encore en cours sous cette étiquette, échoue) ; à la
   mort d'un client qu'il apprend (aujourd'hui le meneur seul),
-  `client_died` ; notifier par `take_notifications` ; montrer à l'écran ce
+  `client_died(slot, tag)`, avec la place et l'étiquette de son
+  inscription (un avis tardif ne touche pas le nouvel occupant) ; notifier par `take_notifications` ; montrer à l'écran ce
   que `Screen` reçoit.
 
 Preuves : essais de chaque règle de la discipline, de chaque refus du

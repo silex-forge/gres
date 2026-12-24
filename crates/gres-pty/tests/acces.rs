@@ -299,7 +299,10 @@ fn an_aborted_attachment_frees_its_slot() {
     let mut h = Host::new();
     let (_, lead) = leader(&mut h);
     let (slot, tag) = child(&mut h, lead, Join::Own);
-    h.s.abort_attach(slot);
+    h.s.abort_attach(slot, tag ^ 1 << 8);
+    h.drain();
+    assert!(h.released.is_empty(), "une autre étiquette : rien");
+    h.s.abort_attach(slot, tag);
     h.drain();
     assert_eq!(h.released, [(slot, tag)]);
     assert_eq!(
@@ -307,8 +310,8 @@ fn an_aborted_attachment_frees_its_slot() {
         Reply::Refused(Refusal::NotAttached)
     );
     // Le meneur ne s'annule pas : la session se ferme.
-    let (lead_slot, _) = (h.s.leader().unwrap(), ());
-    h.s.abort_attach(lead_slot);
+    let lead_slot = h.s.leader().unwrap();
+    h.s.abort_attach(lead_slot, lead);
     h.drain();
     assert!(h.s.discipline().hung_up());
 }
@@ -423,14 +426,72 @@ fn n1_a_dead_client_reported_by_the_terminal_frees_its_account() {
     let (_, lead) = leader(&mut h);
     let (head_slot, head) = child(&mut h, lead, Join::New);
     flood(&mut h, head);
-    h.s.client_died(head_slot);
+    h.s.client_died(head_slot, head);
     h.drain();
     assert_eq!(h.s.clients(), 1);
     assert!(!h.s.discipline().hung_up(), "un client, pas le meneur");
     let lead_slot = h.s.leader().unwrap();
-    h.s.client_died(lead_slot);
+    h.s.client_died(lead_slot, lead);
     h.drain();
     assert!(h.s.discipline().hung_up());
+}
+
+#[test]
+fn ma2_a_late_death_notice_spares_the_new_occupant() {
+    let mut h = Host::new();
+    let (_, lead) = leader(&mut h);
+    let (slot, old) = child(&mut h, lead, Join::New);
+    assert_eq!(reply(&h.call(old, Request::Detach)), Reply::Done);
+    h.drain();
+    let (again, new) = child(&mut h, lead, Join::New);
+    assert_eq!(again, slot, "la place est redonnée");
+    assert_ne!(new, old);
+    // L'avis de mort de l'ancien occupant arrive en retard.
+    h.s.client_died(slot, old);
+    h.drain();
+    assert_eq!(h.s.clients(), 2, "le nouvel occupant reste");
+    assert!(matches!(
+        reply(&h.call(new, Request::GetGroup)),
+        Reply::Group(_)
+    ));
+    // Pas plus pour une étiquette inventée sur la place du meneur.
+    let lead_slot = h.s.leader().unwrap();
+    h.s.client_died(lead_slot, new);
+    h.drain();
+    assert!(!h.s.discipline().hung_up());
+}
+
+#[test]
+fn ma1_a_refused_attach_consumes_no_group_number() {
+    let mut h = Host::new();
+    let (_, lead) = leader(&mut h);
+    let mut last = None;
+    let mut some = None;
+    loop {
+        let (r, attached) = h.raw(lead, Request::Attach(Join::New));
+        match reply(&r) {
+            Reply::Group(g) => {
+                last = Some(g.get());
+                some = attached.map(|(_, tag)| tag);
+            }
+            Reply::Refused(Refusal::TooManyClients) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    h.drain();
+    // Mille refus, table pleine.
+    for _ in 0..1000 {
+        let (r, _) = h.raw(lead, Request::Attach(Join::New));
+        assert_eq!(reply(&r), Reply::Refused(Refusal::TooManyClients));
+    }
+    assert_eq!(reply(&h.call(some.unwrap(), Request::Detach)), Reply::Done);
+    h.drain();
+    let (r, _) = h.raw(lead, Request::Attach(Join::New));
+    assert_eq!(
+        reply(&r),
+        Reply::Group(gres_pty::Group::new(last.unwrap() + 1).unwrap()),
+        "le numéro suivant le dernier donné"
+    );
 }
 
 #[test]

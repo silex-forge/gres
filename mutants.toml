@@ -1055,3 +1055,18 @@ brique = "gres-pty"
 fichier = "src/session.rs"
 avant = '''let next = self.next_group.checked_add(1).filter(|&n| n != JOIN_NEW)?;'''
 apres = '''let next = self.next_group.wrapping_add(1).max(1);'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''        if !self.has_room() {
+            return Err(Refusal::TooManyClients);
+        }
+        let group = match group {'''
+apres = '''        let group = match group {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''            .is_none_or(|c| c.tag != tag)'''
+apres = '''            .is_none_or(|_| false)'''

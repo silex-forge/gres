@@ -1,13 +1,13 @@
 # Journal des versions de Grès
 
-## 0.6.0 — 2026-12-23 · « Un terminal sans le noyau »
+## 0.6.0 — 2026-12-24 · « Un terminal sans le noyau »
 
 - **Nouvelle brique `gres-pty`** : le pseudo-terminal de Silex, servi par le
   Terminal de Jaspe (ou un faux terminal d'essai) à tous les processus qui
   tiennent la poignée `tty`, sans signaux ni pty dans Basalte. `no_std`, sans
   allocation, sans `unsafe`, sur `gres-secu` seule.
 - **Protocole** (`wire`) : une trame par message de Basalte (256 octets au
-  plus, données de 248), douze demandes et dix réponses ; lu comme une donnée
+  plus, données de 248), douze demandes et dix réponses (dix refus) ; lu comme une donnée
   hostile dans les deux sens (le serveur décode des clients quelconques, le
   client un serveur qu'il ne connaît pas) ; toute trame acceptée se réécrit à
   l'identique ; `Reply::answers` refuse une réponse qui ne correspond pas à sa
@@ -30,12 +30,16 @@
   taille réservés au premier plan et au meneur. Seul le meneur change le
   premier plan, vers un groupe qui existe (`NoGroup` sinon). Aucune éviction :
   table pleine, `TooManyClients` ; 16 places au plus par travail (`Quota`).
+  Un numéro de groupe n'est pris qu'à une inscription réussie ; les
+  2³² − 2 numéros épuisés (plus d'un an à cent commandes par seconde), refus
+  dédié `GroupsExhausted`.
   Aucune place perdue pour de bon : la tête d'un compte l'emporte en partant
   (`HUP | READY` aux restes), le meneur rend un travail récolté d'une demande
-  (`EndJob`), et `client_died` attend la notification de Basalte (P1). Le
+  (`EndJob`), et `client_died(slot, tag)` attend la notification de Basalte (P1) ; place et
+  étiquette, un avis tardif ne touche pas le nouvel occupant. Le
   départ du meneur ferme la session (`hang_up`), sans nouveau meneur ; une
   session fermée ne sert plus que les lectures, les `Get…` et `Detach`.
-  `abort_attach` défait une inscription dont la poignée n'a pas pu être
+  `abort_attach(slot, tag)` défait une inscription dont la poignée n'a pas pu être
   remise. Bits `HUP`, `INT`, `QUIT`, `TERM` (réservé à brush), `WINCH`,
   `READY` ; le serveur ne diffère jamais une réponse (`Wait`, puis `READY`).
   Les appels système restent à l'hôte, en effets (`Served`,
@@ -46,7 +50,7 @@
   montre aucun tampon. Effacer un mot ou la ligne coûte un seul parcours
   (une ligne de tabulations était quadratique). Au passage en mode brut, ce
   qui n'entre pas dans la file est compté dans `dropped` et la cloche sonne.
-- **Preuves** : 67 essais (règles de la discipline, refus du protocole —
+- **Preuves** : 69 essais (règles de la discipline, refus du protocole —
   trames tronquées, trop longues, codes inconnus, champs hors bornes —,
   clients, modèle d'accès : vol de ligne, avalanche d'inscriptions, réglages
   d'arrière-plan, départ du meneur, inscription défaite, places orphelines

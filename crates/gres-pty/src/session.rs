@@ -225,9 +225,10 @@ impl Session {
     /// Le terminal n'a pas pu remettre sa poignée au client de la place
     /// `slot` (duplication ou réponse refusée) : l'inscription est défaite,
     /// sans notification (le client n'a jamais existé). Pour le meneur, la
-    /// session est fermée.
-    pub fn abort_attach(&mut self, slot: usize) {
-        self.client_died(slot);
+    /// session est fermée. `slot` et `tag` sont ceux de [`Attached`] ; sans
+    /// effet s'ils ne désignent plus ce client.
+    pub fn abort_attach(&mut self, slot: usize, tag: u64) {
+        self.client_died(slot, tag);
     }
 
     /// Le client de la place `slot` est mort sans `Detach`, si le terminal
@@ -237,7 +238,20 @@ impl Session {
     /// autres attend de Basalte une notification de poignée orpheline : d'ici
     /// là, leurs places reviennent par le `Detach` de leur parent, par le
     /// départ de la tête de leur compte, ou par [`Request::EndJob`].
-    pub fn client_died(&mut self, slot: usize) {
+    ///
+    /// Le client est désigné par sa place **et** son étiquette (celles de
+    /// [`Attached`]) : un avis tardif, arrivé après que la place a été
+    /// rendue puis redonnée, est sans effet sur le nouvel occupant.
+    pub fn client_died(&mut self, slot: usize, tag: u64) {
+        // Un avis tardif : la place a été rendue, peut-être redonnée.
+        if self
+            .clients
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_none_or(|c| c.tag != tag)
+        {
+            return;
+        }
         let leader = self.leader == Some(slot);
         self.release(slot);
         if leader {
@@ -371,6 +385,11 @@ impl Session {
         Group::new(next)
     }
 
+    /// Il reste une place.
+    fn has_room(&self) -> bool {
+        self.clients.iter().any(Option::is_none)
+    }
+
     /// Une place libre et l'étiquette qui l'accompagnera.
     fn free_slot(&mut self) -> Option<(usize, u64)> {
         let slot = self.clients.iter().position(Option::is_none)?;
@@ -396,7 +415,8 @@ impl Session {
         if let Join::Group(_) = join {
             return Err(Refusal::NoGroup);
         }
-        let group = self.fresh_group().ok_or(Refusal::TooManyClients)?;
+        // Premier inscrit (tout client vient de lui) : la table est vide.
+        let group = self.fresh_group().ok_or(Refusal::GroupsExhausted)?;
         let (slot, tag) = self.free_slot().ok_or(Refusal::TooManyClients)?;
         self.put(
             slot,
@@ -465,9 +485,13 @@ impl Session {
                 return Err(Refusal::Quota);
             }
         }
+        // La place d'abord : un refus ne consomme aucun numéro.
+        if !self.has_room() {
+            return Err(Refusal::TooManyClients);
+        }
         let group = match group {
             Some(g) => g,
-            None => self.fresh_group().ok_or(Refusal::TooManyClients)?,
+            None => self.fresh_group().ok_or(Refusal::GroupsExhausted)?,
         };
         let (slot, tag) = self.free_slot().ok_or(Refusal::TooManyClients)?;
         self.put(
@@ -685,8 +709,13 @@ mod tests {
         );
         assert_eq!(
             attach(&mut s, lead, Join::New),
-            Reply::Refused(Refusal::TooManyClients),
-            "épuisés : jamais un ancien numéro"
+            Reply::Refused(Refusal::GroupsExhausted),
+            "épuisés : jamais un ancien numéro, et dit"
+        );
+        assert_eq!(
+            attach(&mut s, lead, Join::Own),
+            Reply::Refused(Refusal::GroupsExhausted),
+            "un enfant du meneur demande aussi un groupe neuf"
         );
     }
 }

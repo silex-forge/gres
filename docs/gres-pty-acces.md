@@ -29,7 +29,12 @@ Le meneur (le shell) et le terminal sont fiables.
   Les numéros vont de 1 à `u32::MAX − 1` et montent sans jamais
   reboucler : un numéro n'est jamais donné deux fois (un shell qui
   garderait le numéro d'un travail mort ne trouve personne derrière).
-  Épuisés, après 2³² − 2 groupes : `TooManyClients`.
+  Un numéro n'est pris qu'à une inscription réussie (un refus, table
+  pleine ou compte plein, n'en consomme aucun). Épuisés, après
+  2³² − 2 = 4 294 967 294 groupes : refus dédié `GroupsExhausted` ; il
+  faut ouvrir un autre terminal. Chaque travail et chaque commande de
+  premier plan d'un shell prend un numéro : à cent commandes par seconde
+  sans arrêt, il en faut plus d'un an.
 - Chaque groupe a un **créateur**, l'étiquette de celui qui l'a demandé.
   Le groupe du meneur a le meneur pour créateur, et **n'a que lui** : un
   enfant du meneur reçoit toujours un groupe neuf (`Own` y vaut `New`) ou
@@ -88,8 +93,8 @@ Le meneur (le shell) et le terminal sont fiables.
 - **Places rendues.**
   - `Detach` du client, ou du parent qui garde une copie de sa poignée et
     le retire quand il l'a attendu ;
-  - `Session::abort_attach`, quand le terminal n'a pas pu remettre la
-    poignée ;
+  - `Session::abort_attach(slot, tag)`, quand le terminal n'a pas pu
+    remettre la poignée ;
   - **la tête d'un compte emporte son compte** : quand la place qui ouvre
     un compte (enfant direct du meneur) part, par `Detach` ou autrement,
     toutes les places du compte partent avec elle, et celles qui vivaient
@@ -98,7 +103,9 @@ Le meneur (le shell) et le terminal sont fiables.
     groupe) : le shell, quand il récolte un travail (tué compris), rend
     d'une demande ses membres et tous les comptes qu'ils ouvrent ou paient,
     avec `HUP | READY` ;
-  - `Session::client_died(slot)` : le terminal qui apprend la mort d'un
+  - `Session::client_died(slot, tag)` (place **et** étiquette de
+    `Attached` : un avis tardif, la place rendue puis redonnée, est sans
+    effet sur le nouvel occupant) : le terminal qui apprend la mort d'un
     client rend sa place (et son compte, et ferme la session pour le
     meneur). Aujourd'hui il n'apprend que celle du meneur, son enfant ;
     les autres attendent de Basalte la notification de poignée orpheline
@@ -135,5 +142,6 @@ Le meneur (le shell) et le terminal sont fiables.
 | `Attach` | 0 : `Own` ; `u32::MAX` : `New` ; sinon `Group(g)` | `Group(g)` et la poignée du client |
 | `EndJob` (0x0C) | le groupe `g` (non nul) | `Done` |
 
-Refus nouveaux : `NotForeground` (7), `NoGroup` (8), `Quota` (9). Le
+Refus nouveaux : `NotForeground` (7), `NoGroup` (8), `Quota` (9),
+`GroupsExhausted` (10). Le
 protocole reste en version 1, puisque la 0.6.0 n'a jamais été publiée.
