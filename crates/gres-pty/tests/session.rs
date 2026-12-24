@@ -47,7 +47,13 @@ impl Host {
         self.s
             .take_notifications(|slot, b| *notes.entry(slot).or_default() |= b);
         let released = &mut self.released;
-        self.s.take_released(|slot, tag| released.push((slot, tag)));
+        let notes = &mut self.notes;
+        self.s.take_released(|r| {
+            if r.bits != 0 {
+                *notes.entry(r.slot).or_default() |= r.bits;
+            }
+            released.push((r.slot, r.tag));
+        });
     }
 
     /// Une demande ; rend la réponse décodée (copiée) et l'inscription.
@@ -138,8 +144,9 @@ fn the_leader_gets_a_new_group_in_the_foreground() {
     let (other, other_tag) = h.attach(tag, Join::New);
     assert_ne!(other, slot);
     assert_ne!(h.group(other_tag), lead_group, "groupe neuf");
-    let (_, same) = h.attach(tag, Join::Own);
-    assert_eq!(h.group(same), lead_group);
+    // Le groupe du meneur n'a que lui : `Own` y vaut un groupe neuf.
+    let (_, own) = h.attach(tag, Join::Own);
+    assert_ne!(h.group(own), lead_group);
     assert_eq!(h.s.leader(), Some(slot), "le meneur reste");
     assert_eq!(h.s.foreground(), Some(lead_group));
 }
@@ -295,6 +302,11 @@ fn settings_are_shared_by_all_clients() {
     let mut h = Host::new();
     let (_, a) = h.leader();
     let (_, b) = h.attach(a, Join::Own);
+    let b_group = h.group(b);
+    assert_eq!(
+        reply(&h.call(a, Request::SetForeground(b_group))),
+        Reply::Done
+    );
     let mut raw = Termios::DEFAULT;
     raw.lflag = raw.lflag.without(LocalFlags::ICANON.with(LocalFlags::ECHO));
     assert_eq!(

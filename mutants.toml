@@ -877,8 +877,8 @@ apres = '''cc.get(cc::VMIN) == Some(&1)'''
 [[mutant]]
 brique = "gres-pty"
 fichier = "src/session.rs"
-avant = '''Reply::Refused(Refusal::NotLeader)'''
-apres = '''Reply::Done'''
+avant = '''Request::SetForeground(_) if !leads => Reply::Refused(Refusal::NotLeader),'''
+apres = '''Request::SetForeground(_) if !leads => Reply::Done,'''
 
 [[mutant]]
 brique = "gres-pty"
@@ -992,3 +992,66 @@ brique = "gres-pty"
 fichier = "src/lib.rs"
 avant = '''self.cc[cc::VMIN] <= 1 && self.cc[cc::VTIME] == 0'''
 apres = '''self.cc[cc::VTIME] == 0'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''        if client.account == client.tag {'''
+apres = '''        if false {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''self.record(slot, client.tag, client.bits | bits::HUP | bits::READY);'''
+apres = '''self.record(slot, client.tag, client.bits);'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''c.group == group || (c.account != 0 && accounts.contains(&c.account))'''
+apres = '''c.group == group'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''Request::EndJob(_) if !leads => Reply::Refused(Refusal::NotLeader),'''
+apres = '''Request::EndJob(_) if false => Reply::Refused(Refusal::NotLeader),'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''Request::EndJob(target) if target == group => Reply::Refused(Refusal::NoGroup),'''
+apres = '''Request::EndJob(target) if false => Reply::Refused(Refusal::NoGroup),'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''            Join::Own | Join::New if leads => (None, requester.tag),'''
+apres = '''            Join::New if leads => (None, requester.tag),'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''            Join::Group(g) if leads && g == requester.group => return Err(Refusal::NoGroup),'''
+apres = '''            Join::Group(g) if false && g == requester.group => return Err(Refusal::NoGroup),'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''        self.leader = None;
+        for client in self.clients.iter_mut().flatten() {'''
+apres = '''        for client in self.clients.iter_mut().flatten() {'''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''        if self.discipline.hung_up()
+            && matches!('''
+apres = '''        if false
+            && matches!('''
+
+[[mutant]]
+brique = "gres-pty"
+fichier = "src/session.rs"
+avant = '''let next = self.next_group.checked_add(1).filter(|&n| n != JOIN_NEW)?;'''
+apres = '''let next = self.next_group.wrapping_add(1).max(1);'''

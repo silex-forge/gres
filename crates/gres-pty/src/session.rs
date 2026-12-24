@@ -22,8 +22,13 @@
 //!   compte d'au plus [`ACCOUNT_MAX`] places pour lui et tout ce qu'il
 //!   inscrit ([`Refusal::Quota`]). Une demande coûte au plus quelques
 //!   parcours de la table et un de la trame.
+//! - **Places rendues** : par `Detach`, par [`Session::abort_attach`], par
+//!   [`Session::client_died`] ; la place qui ouvre un compte emporte tout
+//!   le compte en partant (`HUP | READY` à ceux qui restaient) ; le meneur
+//!   rend un travail entier d'une demande ([`Request::EndJob`]).
 //! - **Fin** : le départ du meneur ferme la session ([`Session::hang_up`]) ;
-//!   il n'y a jamais d'autre meneur.
+//!   il n'y a jamais d'autre meneur, et plus rien n'est servi que les
+//!   lectures (fin de saisie), les `Get…` et `Detach`.
 
 use crate::discipline::{Discipline, Input, Read, Screen};
 use crate::wire::{DATA_MAX, FRAME_MAX, JOIN_NEW, Join, Refusal, Reply, Request};
@@ -66,7 +71,8 @@ pub struct Attached {
     /// le terminal ne peut pas la donner : [`Session::abort_attach`].
     pub tag: u64,
     /// C'est le meneur : la poignée de base ne sert plus, le terminal peut
-    /// révoquer son étiquette.
+    /// révoquer son étiquette **après** sa réponse (l'appel du meneur passe
+    /// encore par elle).
     pub leader: bool,
 }
 
@@ -92,7 +98,20 @@ pub struct Session {
     foreground: Option<Group>,
     generation: u64,
     next_group: u32,
-    released: [Option<(usize, u64)>; CLIENTS_MAX],
+    released: [Option<Released>; CLIENTS_MAX],
+}
+
+/// Une place rendue, à défaire chez le terminal ([`Session::take_released`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Released {
+    /// La place.
+    pub slot: usize,
+    /// L'étiquette de sa poignée, à révoquer.
+    pub tag: u64,
+    /// Bits à notifier sur la notification de la place **avant** de la
+    /// fermer (0 : rien) : `HUP | READY` pour un client que le départ d'un
+    /// autre a sorti (son travail est fini).
+    pub bits: u64,
 }
 
 impl core::fmt::Debug for Session {
@@ -192,9 +211,11 @@ impl Session {
 
     /// Le terminal est fermé, ou son meneur est parti (le terminal appelle
     /// aussi ceci quand il apprend la mort du meneur) : `HUP` à tous, fin
-    /// de saisie pour toute lecture, écritures et inscriptions refusées.
+    /// de saisie pour toute lecture ; il n'y a plus de meneur, et plus rien
+    /// n'est servi que les lectures, les `Get…` et `Detach`.
     pub fn hang_up(&mut self) {
         self.discipline.hang_up();
+        self.leader = None;
         for client in self.clients.iter_mut().flatten() {
             client.bits |= bits::HUP | bits::READY;
             client.waiting = false;
@@ -206,6 +227,17 @@ impl Session {
     /// sans notification (le client n'a jamais existé). Pour le meneur, la
     /// session est fermée.
     pub fn abort_attach(&mut self, slot: usize) {
+        self.client_died(slot);
+    }
+
+    /// Le client de la place `slot` est mort sans `Detach`, si le terminal
+    /// l'apprend : sa place est rendue, avec tout son compte s'il l'ouvrait ;
+    /// pour le meneur, la session est fermée. Le terminal n'apprend
+    /// aujourd'hui que la mort du meneur (son propre enfant) ; celle des
+    /// autres attend de Basalte une notification de poignée orpheline : d'ici
+    /// là, leurs places reviennent par le `Detach` de leur parent, par le
+    /// départ de la tête de leur compte, ou par [`Request::EndJob`].
+    pub fn client_died(&mut self, slot: usize) {
         let leader = self.leader == Some(slot);
         self.release(slot);
         if leader {
@@ -226,12 +258,18 @@ impl Session {
         }
     }
 
-    /// Les places libérées : `release(slot, tag)` pour chacune — fermer la
-    /// poignée de notification de la place, révoquer l'étiquette.
-    pub fn take_released(&mut self, mut release: impl FnMut(usize, u64)) {
+    /// Les places libérées : `release(Released)` pour chacune — notifier
+    /// ses bits s'il y en a, fermer la poignée de notification de la place,
+    /// révoquer l'étiquette. À vider après **chaque** appel qui peut rendre
+    /// une place ([`Session::serve`], [`Session::abort_attach`],
+    /// [`Session::client_died`]) : la liste tient [`CLIENTS_MAX`] entrées,
+    /// autant que de places, et une entrée de plus serait perdue (étiquette
+    /// jamais révoquée ; aucun accès pour autant, la place ayant changé de
+    /// génération).
+    pub fn take_released(&mut self, mut release: impl FnMut(Released)) {
         for entry in &mut self.released {
-            if let Some((slot, tag)) = entry.take() {
-                release(slot, tag);
+            if let Some(released) = entry.take() {
+                release(released);
             }
         }
     }
@@ -261,8 +299,8 @@ impl Session {
         }
     }
 
-    /// Libère la place (une entrée de libération par place : jamais
-    /// pleine).
+    /// Libère la place ; si elle ouvrait un compte, tout le compte part
+    /// avec elle, et ceux qui y restaient reçoivent `HUP | READY`.
     fn release(&mut self, slot: usize) {
         let Some(client) = self.clients.get_mut(slot).and_then(Option::take) else {
             return;
@@ -270,9 +308,44 @@ impl Session {
         if self.leader == Some(slot) {
             self.leader = None;
         }
-        if let Some(entry) = self.released.iter_mut().find(|e| e.is_none()) {
-            *entry = Some((slot, client.tag));
+        self.record(slot, client.tag, 0);
+        if client.account == client.tag {
+            self.release_where(|c| c.account == client.tag);
         }
+    }
+
+    /// Libère, avec `HUP | READY`, chaque client qui répond à `doomed`.
+    fn release_where(&mut self, doomed: impl Fn(&Client) -> bool) {
+        for slot in 0..CLIENTS_MAX {
+            let Some(entry) = self.clients.get_mut(slot) else {
+                continue;
+            };
+            if let Some(client) = entry.take_if(|c| doomed(c)) {
+                self.record(slot, client.tag, client.bits | bits::HUP | bits::READY);
+            }
+        }
+    }
+
+    /// Une entrée de libération (vidée par le terminal après chaque appel :
+    /// au plus une par place).
+    fn record(&mut self, slot: usize, tag: u64, bits: u64) {
+        if let Some(entry) = self.released.iter_mut().find(|e| e.is_none()) {
+            *entry = Some(Released { slot, tag, bits });
+        }
+    }
+
+    /// La fin du travail `group`, demandée par le meneur qui l'a récolté :
+    /// ses membres et tous les comptes qu'ils ouvrent ou paient partent.
+    fn end_job(&mut self, group: Group) {
+        let mut accounts = [0u64; CLIENTS_MAX];
+        for (account, client) in accounts.iter_mut().zip(self.clients.iter().flatten()) {
+            if client.group == group {
+                *account = client.account;
+            }
+        }
+        self.release_where(|c| {
+            c.group == group || (c.account != 0 && accounts.contains(&c.account))
+        });
     }
 
     fn slot_of(&self, tag: u64) -> Option<usize> {
@@ -288,21 +361,14 @@ impl Session {
         self.clients.iter().flatten().any(|c| c.group == group)
     }
 
-    /// Un numéro de groupe qu'aucun client ne porte : au plus
-    /// `CLIENTS_MAX + 2` essais, autant que de groupes en usage.
-    fn fresh_group(&mut self) -> Group {
-        loop {
-            self.next_group = match self.next_group.wrapping_add(1) {
-                JOIN_NEW => 1,
-                n => n,
-            };
-            if let Some(group) = Group::new(self.next_group)
-                && self.foreground != Some(group)
-                && !self.has_member(group)
-            {
-                return group;
-            }
-        }
+    /// Un numéro de groupe jamais donné : les numéros montent sans
+    /// reboucler (un shell qui garderait le numéro d'un travail mort ne
+    /// trouvera jamais un autre groupe derrière). Épuisés, après 2³² − 2
+    /// groupes : `None`.
+    fn fresh_group(&mut self) -> Option<Group> {
+        let next = self.next_group.checked_add(1).filter(|&n| n != JOIN_NEW)?;
+        self.next_group = next;
+        Group::new(next)
     }
 
     /// Une place libre et l'étiquette qui l'accompagnera.
@@ -330,8 +396,8 @@ impl Session {
         if let Join::Group(_) = join {
             return Err(Refusal::NoGroup);
         }
+        let group = self.fresh_group().ok_or(Refusal::TooManyClients)?;
         let (slot, tag) = self.free_slot().ok_or(Refusal::TooManyClients)?;
-        let group = self.fresh_group();
         self.put(
             slot,
             Client {
@@ -364,7 +430,13 @@ impl Session {
             .copied()
             .flatten()
             .ok_or(Refusal::NotAttached)?;
+        let leads = self.leader == Some(parent);
         let (group, creator) = match join {
+            // Le groupe du meneur n'a que lui : un enfant du meneur reçoit
+            // un groupe neuf (`Own` y vaut `New`) ou un groupe de travail ;
+            // il ne lira jamais l'invite du shell.
+            Join::Own | Join::New if leads => (None, requester.tag),
+            Join::Group(g) if leads && g == requester.group => return Err(Refusal::NoGroup),
             Join::Own => (Some(requester.group), requester.creator),
             Join::New => (None, requester.tag),
             Join::Group(g) if g == requester.group => (Some(g), requester.creator),
@@ -381,7 +453,7 @@ impl Session {
             }
         };
         // Le meneur n'a pas de compte ; ses enfants directs en ouvrent un.
-        let account = (self.leader != Some(parent)).then_some(requester.account);
+        let account = (!leads).then_some(requester.account);
         if let Some(account) = account {
             let used = self
                 .clients
@@ -393,11 +465,11 @@ impl Session {
                 return Err(Refusal::Quota);
             }
         }
-        let (slot, tag) = self.free_slot().ok_or(Refusal::TooManyClients)?;
         let group = match group {
             Some(g) => g,
-            None => self.fresh_group(),
+            None => self.fresh_group().ok_or(Refusal::TooManyClients)?,
         };
+        let (slot, tag) = self.free_slot().ok_or(Refusal::TooManyClients)?;
         self.put(
             slot,
             Client {
@@ -420,7 +492,10 @@ impl Session {
     }
 
     /// Sert une demande reçue par la poignée d'étiquette `tag`, avec
-    /// `handles` poignées jointes ; la réponse est écrite dans `out`.
+    /// `handles` poignées jointes ; la réponse est écrite dans `out`, que le
+    /// terminal efface après l'avoir envoyée (elle peut porter une ligne
+    /// lue). Puis [`Session::take_released`] et
+    /// [`Session::take_notifications`].
     pub fn serve(
         &mut self,
         tag: u64,
@@ -435,7 +510,8 @@ impl Session {
             .encode(out)
             .or_else(|_| Reply::Refused(Refusal::BadRequest).encode(out))
             .unwrap_or(0);
-        // La saisie lue ne reste que dans `out`, que le terminal envoie.
+        // La saisie lue ne reste que dans `out` : le terminal l'efface après
+        // sa réponse (`out.fill(0)`).
         wipe(&mut data);
         Served { len, attached }
     }
@@ -475,6 +551,20 @@ impl Session {
         };
         let leads = self.leader == Some(slot);
         let foreground = self.foreground == Some(group);
+        // Session fermée : plus rien n'agit, seules les lectures (fin de
+        // saisie), les `Get…` et `Detach` sont servis.
+        if self.discipline.hung_up()
+            && matches!(
+                request,
+                Request::Write(_)
+                    | Request::SetAttr(..)
+                    | Request::SetWinsize(_)
+                    | Request::SetForeground(_)
+                    | Request::EndJob(_)
+            )
+        {
+            return refused(Refusal::HungUp);
+        }
         let reply = match request {
             Request::Attach(_) => Reply::Refused(Refusal::BadRequest),
             Request::Detach => {
@@ -485,13 +575,9 @@ impl Session {
                 Reply::Done
             }
             Request::Write(bytes) => {
-                if self.discipline.hung_up() {
-                    Reply::Refused(Refusal::HungUp)
-                } else {
-                    self.discipline.write(bytes, screen);
-                    // `bytes` : 1 à DATA_MAX octets (décodé).
-                    Reply::Written(u16::try_from(bytes.len()).unwrap_or(0))
-                }
+                self.discipline.write(bytes, screen);
+                // `bytes` : 1 à DATA_MAX octets (décodé).
+                Reply::Written(u16::try_from(bytes.len()).unwrap_or(0))
             }
             Request::Read(n) => self.read(slot, foreground, usize::from(n), data),
             Request::GetAttr => Reply::Attr(self.discipline.termios()),
@@ -521,6 +607,12 @@ impl Session {
                     self.foreground = Some(target);
                     self.wake_waiting();
                 }
+                Reply::Done
+            }
+            Request::EndJob(_) if !leads => Reply::Refused(Refusal::NotLeader),
+            Request::EndJob(target) if target == group => Reply::Refused(Refusal::NoGroup),
+            Request::EndJob(target) => {
+                self.end_job(target);
                 Reply::Done
             }
         };
@@ -553,5 +645,48 @@ impl Session {
                 Reply::Wait
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use super::*;
+
+    fn attach(s: &mut Session, tag: u64, join: Join) -> Reply<'static> {
+        let mut frame = [0u8; FRAME_MAX];
+        let n = Request::Attach(join).encode(&mut frame).unwrap();
+        let mut out = [0u8; FRAME_MAX];
+        let served = s.serve(
+            tag,
+            frame.get(..n).unwrap(),
+            1,
+            &mut out,
+            &mut |_: &[u8]| {},
+        );
+        match Reply::decode(out.get(..served.len).unwrap()).unwrap() {
+            Reply::Group(g) => Reply::Group(g),
+            Reply::Refused(why) => Reply::Refused(why),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn group_numbers_never_wrap_around() {
+        let mut s = Session::new();
+        assert!(matches!(attach(&mut s, 1, Join::Own), Reply::Group(_)));
+        let lead = s.clients.iter().flatten().next().unwrap().tag;
+        s.next_group = JOIN_NEW - 2;
+        assert_eq!(
+            attach(&mut s, lead, Join::New),
+            Reply::Group(Group::new(JOIN_NEW - 1).unwrap()),
+            "le dernier numéro"
+        );
+        assert_eq!(
+            attach(&mut s, lead, Join::New),
+            Reply::Refused(Refusal::TooManyClients),
+            "épuisés : jamais un ancien numéro"
+        );
     }
 }

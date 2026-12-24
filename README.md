@@ -152,13 +152,17 @@ seul endroit pour tous les processus qui partagent le terminal.
   ce qu'il déclare. La poignée de base n'inscrit qu'une fois, le meneur,
   dans un groupe neuf au premier plan ; tout autre client est inscrit par
   son parent, dans le groupe du parent, un groupe neuf, ou un groupe que le
-  parent a créé, et le serveur attribue les numéros. Hors du premier plan,
-  une lecture est refusée (`NotForeground`, comme `SIGTTIN`) ; réglages et
-  taille sont au premier plan et au meneur (comme `SIGTTOU`). Seul le
-  meneur change le premier plan, vers un groupe qui existe. Aucune
+  parent a créé, et le serveur attribue les numéros, sans jamais en
+  redonner un. Le groupe du meneur n'a que lui : ses enfants reçoivent un
+  groupe neuf ou un groupe de travail. Hors du premier plan, une lecture
+  est refusée (`NotForeground` : une erreur, pas une suspension comme
+  `SIGTTIN`) ; réglages et taille sont au premier plan et au meneur. Seul
+  le meneur change le premier plan, vers un groupe qui existe. Aucune
   éviction : table pleine, `TooManyClients` ; chaque enfant direct du
-  meneur ouvre un compte de 16 places au plus (`Quota`). Le départ du
-  meneur ferme la session, sans nouveau meneur. Une lecture sans rien de
+  meneur ouvre un compte de 16 places au plus (`Quota`), que sa tête
+  emporte en partant ; le meneur rend un travail récolté d'une demande
+  (`EndJob`). Le départ du meneur ferme la session, sans nouveau meneur,
+  et plus rien n'y agit. Une lecture sans rien de
   prêt répond `Wait` : le client attend le bit `READY` de sa notification
   (le serveur ne diffère jamais une réponse, Basalte n'en garde qu'une).
   `^C` et `^\` lèvent `INT` et `QUIT` au groupe de premier plan, un
@@ -167,11 +171,14 @@ seul endroit pour tous les processus qui partagent le terminal.
 - **Ce que l'hôte fait**, en effets et jamais en appel caché : répondre la
   trame de `Served`, et pour une inscription garder la notification reçue à
   sa place et joindre une poignée de l'étiquette dite (après avoir vidé
-  `take_released` : fermer la notification de la place, révoquer
-  l'étiquette) ; si la poignée ne peut pas être remise, `abort_attach` ;
-  après la **réponse** à l'inscription du meneur (`Attached::leader`),
-  révoquer l'étiquette de base (révoquée avant, l'appel du meneur, encore
-  en cours sous cette étiquette, échoue) ; à la mort du meneur, `hang_up` ; notifier par `take_notifications` ; montrer à l'écran ce
+  `take_released` : notifier ses bits, fermer la notification de la
+  place, révoquer l'étiquette — à vider après chaque appel) ; effacer le
+  tampon de réponse après l'avoir envoyé ; si la poignée ne peut pas être
+  remise, `abort_attach` ; après la **réponse** à l'inscription du meneur
+  (`Attached::leader`), révoquer l'étiquette de base (révoquée avant,
+  l'appel du meneur, encore en cours sous cette étiquette, échoue) ; à la
+  mort d'un client qu'il apprend (aujourd'hui le meneur seul),
+  `client_died` ; notifier par `take_notifications` ; montrer à l'écran ce
   que `Screen` reçoit.
 
 Preuves : essais de chaque règle de la discipline, de chaque refus du
@@ -179,7 +186,9 @@ protocole (trames tronquées, trop longues, codes inconnus, champs hors
 bornes), des clients (identité, meneur, premier plan, signaux, taille,
 fermeture), du modèle d'accès (un travail d'arrière-plan ne vole pas la
 ligne du premier plan, n'évince personne, ne touche pas aux réglages ; le
-départ du meneur ferme la session) ; trois campagnes (touches et lectures, octets au
+départ du meneur ferme la session et n'y laisse aucun droit ; mille
+travaux lancés et récoltés ne gardent aucune place ; un `make -j8` tué
+rend ses compilateurs) ; trois campagnes (touches et lectures, octets au
 hasard, clients hostiles) ; Miri ; mutants sans survivant ; une cible de
 fuzzing (`cargo run --release -p gres-pty --example fuzz -- <secondes>`)
 jouée par la porte.

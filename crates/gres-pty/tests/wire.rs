@@ -52,6 +52,7 @@ fn requests(data: &[u8]) -> Vec<Request<'_>> {
         Request::GetForeground,
         Request::SetForeground(group(42)),
         Request::GetGroup,
+        Request::EndJob(group(9)),
     ]
 }
 
@@ -196,7 +197,7 @@ fn header_faults_are_refused() {
 
 #[test]
 fn unknown_codes_are_refused() {
-    let known_requests = 0x01..=0x0B;
+    let known_requests = 0x01..=0x0C;
     let known_replies = [0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0xFF];
     for op in 0..=255u8 {
         let frame = [op, VERSION, 0, 0, 0, 0, 0, 0];
@@ -236,6 +237,11 @@ fn fields_out_of_bounds_are_refused() {
         "se lirait New"
     );
     assert_eq!(Request::decode(&frame(0x0A, 0, &[])), Err(WireError::Value));
+    assert_eq!(
+        Request::decode(&frame(0x0C, 0, &[])),
+        Err(WireError::Value),
+        "fin du groupe 0"
+    );
     assert_eq!(Request::decode(&frame(0x04, 0, &[])), Err(WireError::Value));
     assert_eq!(
         Request::decode(&frame(0x04, DATA_MAX as u32 + 1, &[])),

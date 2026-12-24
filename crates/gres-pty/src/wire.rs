@@ -108,6 +108,11 @@ pub enum Request<'a> {
     /// Le groupe du client (celui de son inscription) : un processus
     /// inscrit par son parent l'apprend ainsi, pour y mettre ses enfants.
     GetGroup,
+    /// La fin d'un travail (meneur seul, quand il l'a récolté, tué
+    /// compris) : ses membres et tout ce qu'ils ont inscrit quittent le
+    /// terminal (`HUP | READY` à ceux qui restaient), leurs places sont
+    /// rendues.
+    EndJob(Group),
 }
 
 /// Pourquoi le serveur refuse une demande.
@@ -210,6 +215,7 @@ mod code {
     pub const GET_FOREGROUND: u8 = 0x09;
     pub const SET_FOREGROUND: u8 = 0x0A;
     pub const GET_GROUP: u8 = 0x0B;
+    pub const END_JOB: u8 = 0x0C;
 
     pub const DONE: u8 = 0x81;
     pub const WRITTEN: u8 = 0x82;
@@ -350,6 +356,12 @@ impl<'a> Request<'a> {
                 empty(body, arg)?;
                 Self::GetGroup
             }
+            code::END_JOB => {
+                if !body.is_empty() {
+                    return Err(WireError::Body);
+                }
+                Self::EndJob(group(arg)?)
+            }
             _ => return Err(WireError::Code),
         })
     }
@@ -391,6 +403,7 @@ impl<'a> Request<'a> {
             Self::GetForeground => put(out, code::GET_FOREGROUND, 0, &[]),
             Self::SetForeground(g) => put(out, code::SET_FOREGROUND, g.get(), &[]),
             Self::GetGroup => put(out, code::GET_GROUP, 0, &[]),
+            Self::EndJob(g) => put(out, code::END_JOB, g.get(), &[]),
         })
     }
 }
@@ -508,7 +521,8 @@ impl Reply<'_> {
             Request::Detach
             | Request::SetAttr(..)
             | Request::SetWinsize(_)
-            | Request::SetForeground(_) => matches!(self, Self::Done),
+            | Request::SetForeground(_)
+            | Request::EndJob(_) => matches!(self, Self::Done),
             Request::Write(bytes) => {
                 matches!(*self, Self::Written(n) if usize::from(n) <= bytes.len())
             }

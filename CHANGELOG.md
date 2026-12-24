@@ -7,7 +7,7 @@
   tiennent la poignée `tty`, sans signaux ni pty dans Basalte. `no_std`, sans
   allocation, sans `unsafe`, sur `gres-secu` seule.
 - **Protocole** (`wire`) : une trame par message de Basalte (256 octets au
-  plus, données de 248), onze demandes et dix réponses ; lu comme une donnée
+  plus, données de 248), douze demandes et dix réponses ; lu comme une donnée
   hostile dans les deux sens (le serveur décode des clients quelconques, le
   client un serveur qu'il ne connaît pas) ; toute trame acceptée se réécrit à
   l'identique ; `Reply::answers` refuse une réponse qui ne correspond pas à sa
@@ -24,12 +24,17 @@
   poignée que le terminal leur donne, jamais par ce qu'ils déclarent. La
   poignée de base n'inscrit qu'une fois, le meneur ; tout autre client est
   inscrit par son parent (`Join::Own`, `Join::New`, ou un groupe que le parent
-  a créé), et le serveur attribue les groupes. Hors du premier plan, lecture
-  refusée (`NotForeground`, l'équivalent de `SIGTTIN`), réglages et taille
-  réservés au premier plan et au meneur (`SIGTTOU`). Seul le meneur change le
+  a créé), et le serveur attribue les groupes, sans jamais redonner un
+  numéro ; le groupe du meneur n'a que lui. Hors du premier plan, lecture
+  refusée (`NotForeground` : une erreur, pas une suspension), réglages et
+  taille réservés au premier plan et au meneur. Seul le meneur change le
   premier plan, vers un groupe qui existe (`NoGroup` sinon). Aucune éviction :
   table pleine, `TooManyClients` ; 16 places au plus par travail (`Quota`).
-  Le départ du meneur ferme la session (`hang_up`), sans nouveau meneur.
+  Aucune place perdue pour de bon : la tête d'un compte l'emporte en partant
+  (`HUP | READY` aux restes), le meneur rend un travail récolté d'une demande
+  (`EndJob`), et `client_died` attend la notification de Basalte (P1). Le
+  départ du meneur ferme la session (`hang_up`), sans nouveau meneur ; une
+  session fermée ne sert plus que les lectures, les `Get…` et `Detach`.
   `abort_attach` défait une inscription dont la poignée n'a pas pu être
   remise. Bits `HUP`, `INT`, `QUIT`, `TERM` (réservé à brush), `WINCH`,
   `READY` ; le serveur ne diffère jamais une réponse (`Wait`, puis `READY`).
@@ -41,10 +46,12 @@
   montre aucun tampon. Effacer un mot ou la ligne coûte un seul parcours
   (une ligne de tabulations était quadratique). Au passage en mode brut, ce
   qui n'entre pas dans la file est compté dans `dropped` et la cloche sonne.
-- **Preuves** : 56 essais (règles de la discipline, refus du protocole —
+- **Preuves** : 67 essais (règles de la discipline, refus du protocole —
   trames tronquées, trop longues, codes inconnus, champs hors bornes —,
   clients, modèle d'accès : vol de ligne, avalanche d'inscriptions, réglages
-  d'arrière-plan, départ du meneur, inscription défaite), trois campagnes à graine (touches et lectures, octets au hasard,
+  d'arrière-plan, départ du meneur, inscription défaite, places orphelines
+  rendues, mille travaux sans fuite, session fermée sans droits, groupe du
+  meneur fermé, contournements par le petit-enfant ou la base), trois campagnes à graine (touches et lectures, octets au hasard,
   clients hostiles), Miri, 26 mutants, cible de fuzzing jouée par la porte.
 - Limite dite : un caractère large compte pour une colonne à l'effacement.
 - **`gres-pty` et `gres-secu` dans `std`** : fonctionnalité `rustc-dep-of-std`

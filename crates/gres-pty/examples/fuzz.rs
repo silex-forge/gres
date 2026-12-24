@@ -81,7 +81,7 @@ fn case(rng: &mut Rng) {
         session.take_notifications(|slot, b| {
             assert!(slot < CLIENTS_MAX && b & !bits::ALL == 0);
         });
-        session.take_released(|slot, _| assert!(slot < CLIENTS_MAX));
+        session.take_released(|r| assert!(r.slot < CLIENTS_MAX && r.bits & !bits::ALL == 0));
         assert!(session.clients() <= CLIENTS_MAX);
         assert!(session.discipline().consistent());
     }
